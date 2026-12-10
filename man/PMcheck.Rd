@@ -93,7 +93,10 @@ in cells that are not required (e.g. INPUT for an observation event).
 \item All times within a subject ID must be monotonically increasing.
 \item All subject IDs must be contiguous.
 \item All rows must have EVID and TIME values.
-\item All columns must be numeric except ID which may be alpha-numeric.
+\item All columns must be numeric except ID, CENS, INPUT and OUTEQ. ID may be alpha-numeric.
+\item INPUT and OUTEQ are labels matched by exact name (never by position) to the
+inputs and outputs declared in the model. Numeric labels are plain names, so
+OUTEQ 1 matches output \code{"1"}, but \code{"01"} does not.
 \item All subjects must have at least one observation, which could be missing, i.e. -99.
 \item Cells which are not needed (e.g. dose on an observation event, EVID=0), should contain ".".
 }
@@ -124,7 +127,7 @@ user must fix manually.
 \item Rows missing a TIME value are flagged for the user to fix manually.
 \item Cells with malformed NA values are attempted to be fixed.
 \item Columns that are non-numeric which must be numeric are flagged for the user to fix manually.
-These are all columns except ID.
+These are all columns except ID, CENS, INPUT and OUTEQ.
 Covariate columns are fixed separately (see above).
 \item Dose events with censoring will be set to uncensored, with a warning to the user.
 }

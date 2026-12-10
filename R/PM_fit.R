@@ -74,22 +74,6 @@ PM_fit <- R6::R6Class(
         }
       }
 
-      # output equations
-
-      if (!is.null(data$standard_data$outeq)) {
-        dataOut <- max(data$standard_data$outeq, na.rm = TRUE)
-      } else {
-        dataOut <- 1
-      }
-
-      modelOut <- model$model_list$n_out
-      # if (dataOut != modelOut) {
-      #   cli::cli_abort(c(
-      #     "x" = "Error: Number of output equations in data and model do not match.",
-      #     "i" = "Check the number of output equations in the data and model."
-      #   ))
-      # }
-
       self$data <- data
       self$model <- model
 

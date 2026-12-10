@@ -43,6 +43,8 @@ strategies, with minimization the goal.}
 
     \item{\code{mmInt}}{A list with the \code{mmInt} values, \code{NULL} if \code{mmInt} argument
 to \verb{$new} is missing.}
+
+    \item{\code{outeq}}{The label of the output that was optimized.}
   }
   \if{html}{\out{</div>}}
 }
@@ -74,7 +76,7 @@ model parameters.
   predInt = 0.5,
   mmInt,
   algorithm = "mm",
-  outeq = 1,
+  outeq = NULL,
   ...
 )}
     \if{html}{\out{</div>}}
@@ -160,7 +162,9 @@ number of output equations and total time to simulate over.  If \code{predInt} i
 These should only include simulated times specified by \code{predInt}.}
       \item{\code{algorithm}}{Optimal sampling algorithm. Currently not modifiable and
 the only option is "mm".}
-      \item{\code{outeq}}{Output equation to optimize}
+      \item{\code{outeq}}{The label of the output to optimize, matched by name against
+the model outputs (e.g. \code{1} or \code{"cp"}; numbers are matched as labels).
+Default is \code{NULL}, which uses the first output label.}
       \item{\code{...}}{Other parameters to pass to \link{PM_sim}$new(). Most are not necessary,
 but \code{usePost = TRUE} can be used to calculate individual MMopt times.
 In this case, the number of posterior distributions contained in

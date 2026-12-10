@@ -16,7 +16,7 @@
 #' @param error_models A list of `PM_err` objects, each carrying `type`,
 #' `initial`, `coeff`, `fixed`, and `outeq`.
 #' @param outputs Character vector of the model's output labels, in declaration
-#' order. Used to resolve each error model's output label to its output slot.
+#' order. Each error model must name one of these labels.
 #' @param algorithm The fitting algorithm (e.g. "NPAG").
 #' @param cycles Maximum number of cycles.
 #' @param idelta Prediction interval used when writing outputs.
@@ -34,17 +34,19 @@ write_settings_json <- function(path, param_ranges, error_models, outputs, algor
     list(name = nm, lower = r[1], upper = r[2])
   })
 
-  # Error models, keyed by output slot. A leading "None" placeholder mirrors the
-  # convention used by the parsers (`decode_error_model_rows`), so the error
-  # model for output slot `i` occupies index `i` (1-based) in the array.
-  outputs <- tolower(as.character(outputs))
-  models <- vector("list", length(outputs) + 1L)
-  models[[1]] <- "None"
+  # Error models, keyed by output label as PMcore keys them. Labels are matched
+  # by name, never by position (see `decode_error_model_rows`).
+  outputs <- as.character(outputs)
+  models <- list()
   for (i in seq_along(error_models)) {
     e <- error_models[[i]]
-    oq <- match(tolower(pm_err_label(e, i)), outputs)
+    label <- pm_err_label(e, i)
+    oq <- match(label, outputs)
     if (is.na(oq)) {
-      cli::cli_abort("Error model output {.val {e$outeq}} does not match any model output.")
+      oq <- match(tolower(label), tolower(outputs))
+    }
+    if (is.na(oq)) {
+      cli::cli_abort("Error model output {.val {label}} does not match any model output ({.val {outputs}}).")
     }
     coeff <- as.numeric(e$coeff)
     length(coeff) <- 4 # pad with NA if shorter; then replace NA with 0
@@ -52,12 +54,14 @@ write_settings_json <- function(path, param_ranges, error_models, outputs, algor
     poly <- list(c0 = coeff[1], c1 = coeff[2], c2 = coeff[3], c3 = coeff[4])
     value_kind <- if (isTRUE(e$fixed)) "Fixed" else "Variable"
     value <- stats::setNames(list(e$initial), value_kind)
-    models[[oq + 1L]] <- if (identical(e$type, "additive")) {
+    models[[outputs[[oq]]]] <- if (identical(e$type, "additive")) {
       list(Additive = list(lambda = value, poly = poly))
     } else {
       list(Proportional = list(gamma = value, poly = poly))
     }
   }
+  # An empty named list must still serialise as a JSON object.
+  if (length(models) == 0) models <- structure(list(), names = character(0))
 
   prior_json <- if (identical(prior, "sobol")) {
     list(Sobol = c(points, seed))
@@ -167,8 +171,21 @@ PM_parse <- function(path = ".", fit = "fit.rds", write = TRUE) {
     }
   )
 
+  # A fit.rds written by an older Pmetrics may hold numeric INPUT/OUTEQ; they are
+  # labels now and must be character to join with the parsed outputs.
+  fit_data <- fit_object$data
+  if (inherits(fit_data, "PM_data")) {
+    for (fld in c("data", "standard_data")) {
+      if (!is.null(fit_data[[fld]])) {
+        for (nm in intersect(c("input", "outeq"), names(fit_data[[fld]]))) {
+          fit_data[[fld]][[nm]] <- pm_label_col(fit_data[[fld]][[nm]])
+        }
+      }
+    }
+  }
+
   core <- list(
-    data = fit_object$data,
+    data = fit_data,
     model = fit_object$model,
     model_binary_path = if (!is.null(fit_object) && inherits(fit_object$model, "PM_model")) fit_object$model$binary_path else NULL,
     op = op,

@@ -96,13 +96,14 @@ generate_model_code_text <- function(lib_model) {
     paste(
       purrr::map_chr(arg_list$err, \(i) {
         sprintf(
-          "    %s(%i, c(%.1f, %.1f, %.1f, %.1f)%s)",
+          "    %s(%i, c(%.1f, %.1f, %.1f, %.1f)%s, outeq = %s)",
           i$type, i$initial,
           ifelse(length(i$coeff) >= 1, i$coeff[1], 0),
           ifelse(length(i$coeff) >= 2, i$coeff[2], 0),
           ifelse(length(i$coeff) >= 3, i$coeff[3], 0),
           ifelse(length(i$coeff) >= 4, i$coeff[4], 0),
-          ifelse(isTRUE(i$fixed), ", fixed = TRUE", "")
+          ifelse(isTRUE(i$fixed), ", fixed = TRUE", ""),
+          pm_err_label_code(i)
         )
       }),
       collapse = ",\n"

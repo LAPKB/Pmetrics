@@ -90,7 +90,8 @@ Michael Neely
 specified when the simulation was run.
 \item \emph{time} Time of the simulated observation.
 \item \emph{out} The simulated observation.
-\item \emph{outeq} The output equation number.
+\item \emph{outeq} The output label (character), matching an output declared in
+the model, e.g. \code{"1"} for \code{y[1]} or \code{"cp"} for \code{y[cp]}.
 }
 \item \strong{amt} Compartment amounts for each simulated template as a data frame with these columns:
 \itemize{
@@ -532,7 +533,7 @@ Examples:
 \verb{noise = list(out = list(coeff = c(0.1, 0.1))} or \code{noise = list(dose = list(coeff = c(5, 0.15, -0.01, 0.003)))}.
 \item \strong{filter} Optional. A quoted expression to filter the data. For example,
 \code{noise = list(dose = list(c(0.1, 0.1), filter = "dose > 0.1"))} or
-\code{noise = list(out = list(c(0.05, 0.15), filter = "outeq == 1 & time < 120"))}.
+\code{noise = list(out = list(c(0.05, 0.15), filter = "outeq == '1' & time < 120"))}.
 \item \strong{mode} Optional. The mode (method) of the noise. Default is \code{add}. Options are \code{add} or \code{exp}.
 \itemize{
 \item \code{add} An additive noise model. The new value is generated as

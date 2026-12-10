@@ -38,9 +38,9 @@ the Pmetrics parameter ranges and error models.
 
 \code{dsl} is one character string containing the model source. Route and output
 labels declared in the DSL are the labels Pmetrics expects in the data's
-\code{INPUT} and \code{OUTEQ} columns. Purely numeric identifiers in the data are
-canonicalised to the \code{input_n} / \code{outeq_n} form pharmsol requires, so
-\code{INPUT = 1} matches a route declared as \code{input_1}.
+\code{INPUT} and \code{OUTEQ} columns, matched by exact name. A numeric identifier is
+a plain label, so \code{INPUT = 1} matches a route declared as \code{1} and
+\code{OUTEQ = cp} matches an output declared as \code{cp}.
 
 \strong{Some notes on the example at the end of this help page:}
 \itemize{

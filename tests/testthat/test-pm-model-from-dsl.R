@@ -4,7 +4,7 @@ kind = ode
 params = k, v
 states = central
 outputs = cp
-dx(central) = infusion(input_1) - k * central
+dx(central) = infusion(1) - k * central
 out(cp) = central / v ~ continuous()
 "
 
@@ -23,7 +23,7 @@ testthat::test_that("PM_model$from_dsl creates a model from DSL text", {
   expect_identical(names(model$model_list$pri), c("k", "v"))
   expect_identical(model$model_list$outputs, "cp")
   expect_identical(model$model_list$solver, "tsit45")
-  expect_identical(model$model_list$route_inputs$infusion, "input_1")
+  expect_identical(model$model_list$route_inputs$infusion, "1")
   expect_identical(model$model_list$err[[1]]$outeq, "cp")
   expect_true(isTRUE(model$model_list$from_dsl))
 })
@@ -92,8 +92,8 @@ testthat::test_that("PM_model$from_dsl validates Pmetrics settings", {
   )
 })
 
-testthat::test_that("A numeric error model outeq resolves to the canonical output label", {
-  numeric_output_dsl <- gsub("cp", "outeq_1", simple_dsl, fixed = TRUE)
+testthat::test_that("A numeric error model outeq matches a numeric output label", {
+  numeric_output_dsl <- gsub("cp", "1", simple_dsl, fixed = TRUE)
 
   model <- PM_model$from_dsl(
     numeric_output_dsl,
@@ -102,34 +102,9 @@ testthat::test_that("A numeric error model outeq resolves to the canonical outpu
     quiet = TRUE
   )
 
-  expect_identical(model$model_list$outputs, "outeq_1")
-  expect_identical(model$model_list$err[[1]]$outeq, "outeq_1")
-  expect_identical(model$model_list$err[[1]]$flatten()$outeq, "outeq_1")
-})
-
-testthat::test_that("Data labels are canonicalised for the backend", {
-  path <- tempfile(fileext = ".csv")
-  writeLines(
-    c(
-      "ID,EVID,TIME,DUR,DOSE,INPUT,OUT,OUTEQ",
-      "1,1,0,0,100,1,.,.",
-      "1,1,1,2,100,2,.,.",
-      "1,0,2,.,.,.,10,1",
-      "1,0,3,.,.,.,10,cp"
-    ),
-    path
-  )
-
-  label_data_csv(path)
-
-  mapped <- utils::read.csv(path, check.names = FALSE, colClasses = "character")
-  expect_identical(mapped$INPUT[1], "input_1")
-  expect_identical(mapped$INPUT[2], "input_2")
-  expect_identical(mapped$OUTEQ[3], "outeq_1")
-  # Named labels are passed through untouched.
-  expect_identical(mapped$OUTEQ[4], "cp")
-  # Non-identifier placeholders stay as they are.
-  expect_identical(mapped$INPUT[3], ".")
+  expect_identical(model$model_list$outputs, "1")
+  expect_identical(model$model_list$err[[1]]$outeq, "1")
+  expect_identical(model$model_list$err[[1]]$flatten()$outeq, "1")
 })
 
 testthat::test_that("DSL models can be rebuilt", {

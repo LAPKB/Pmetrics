@@ -3,6 +3,7 @@ use crate::simulation::SimulationRow;
 
 use extendr_api::List;
 use pmcore::prelude::pharmsol::dsl::{compile_module_source_to_runtime, CompiledRuntimeModel};
+use pmcore::prelude::pharmsol::Cache;
 use pmcore::prelude::{simulator::Prediction, *};
 
 use std::path::PathBuf;
@@ -42,6 +43,22 @@ pub(crate) fn compile_dsl(source: &str, solver: Option<&str>) -> Result<Compiled
     }
 }
 
+/// Compile a model for simulation. Every (subject, support point) pair is
+/// simulated once, so the prediction cache would only hold entries that are
+/// never reused.
+pub(crate) fn compile_dsl_uncached(
+    source: &str,
+    solver: Option<&str>,
+) -> Result<CompiledRuntimeModel> {
+    Ok(match compile_dsl(source, solver)? {
+        CompiledRuntimeModel::Ode(model) => CompiledRuntimeModel::Ode(model.disable_cache()),
+        CompiledRuntimeModel::Analytical(model) => {
+            CompiledRuntimeModel::Analytical(model.disable_cache())
+        }
+        model => model,
+    })
+}
+
 /// The ordered list of parameter names declared by the model.
 fn param_names(model: &CompiledRuntimeModel) -> Vec<String> {
     model
@@ -79,12 +96,10 @@ pub(crate) fn simulate_model(
     }
 
     let predictions: Vec<Prediction> = match model {
-        CompiledRuntimeModel::Ode(eq) => eq
-            .estimate_predictions_dense(subject, support_point)?
-            .get_predictions(),
-        CompiledRuntimeModel::Analytical(eq) => eq
-            .estimate_predictions_dense(subject, support_point)?
-            .get_predictions(),
+        CompiledRuntimeModel::Ode(eq) => eq.predict(subject, support_point)?.get_predictions(),
+        CompiledRuntimeModel::Analytical(eq) => {
+            eq.predict(subject, support_point)?.get_predictions()
+        }
         CompiledRuntimeModel::Sde(_) => {
             return Err(anyhow::anyhow!(
                 "SDE models are not supported for simulation"

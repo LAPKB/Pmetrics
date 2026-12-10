@@ -42,6 +42,8 @@ PM_opt <- R6::R6Class(
     #' @field mmInt A list with the `mmInt` values, `NULL` if `mmInt` argument
     #' to `$new` is missing.
     mmInt = NULL,
+    #' @field outeq The label of the output that was optimized.
+    outeq = NULL,
     #' @description
     #' `r lifecycle::badge("stable")`
     #'
@@ -121,7 +123,9 @@ PM_opt <- R6::R6Class(
     #' These should only include simulated times specified by `predInt`.
     #' @param algorithm Optimal sampling algorithm. Currently not modifiable and
     #' the only option is "mm".
-    #' @param outeq Output equation to optimize
+    #' @param outeq The label of the output to optimize, matched by name against
+    #' the model outputs (e.g. `1` or `"cp"`; numbers are matched as labels).
+    #' Default is `NULL`, which uses the first output label.
     #' @param clean Boolean parameter to specify whether temporary files made in the
     #' course of the simulation run should be deleted. Defaults to `TRUE`.
     #' This is primarily used for debugging.
@@ -138,7 +142,7 @@ PM_opt <- R6::R6Class(
     initialize = function(
       poppar, model, data, nsamp = 1, weight = list(none = 1),
       predInt = 0.5, mmInt, algorithm = "mm",
-      outeq = 1, ...
+      outeq = NULL, ...
     ) {
       if (missing(poppar)) {
         cli::cli_abort(c("x" = "{.arg poppar} is required."))
@@ -173,6 +177,7 @@ PM_opt <- R6::R6Class(
       self$bayesRisk <- res$bayesRisk
       self$simdata <- res$simdata
       self$mmInt <- res$mmInt
+      self$outeq <- res$outeq
     },
     #' @description
     #' Plot method
@@ -204,7 +209,7 @@ PM_opt <- R6::R6Class(
   private = list(
     make = function(
       poppar, model, data, nsamp = 1, weight = list(none = 1),
-      predInt = 0.5, mmInt, outeq = 1,
+      predInt = 0.5, mmInt, outeq = NULL,
       algorithm = "mm", ...
     ) {
       # get defaults for PM_sim$new() arguments
@@ -322,8 +327,16 @@ PM_opt <- R6::R6Class(
         )))
       }
 
-      # get the assay error from the model
-      cassay <- simdata$data$model$model_list$err[[outeq]]$coeff
+      # resolve the output label; NULL selects the first simulated output
+      outeq <- pm_resolve_labels(outeq, simdata$data$obs$outeq)[1]
+
+      # get the assay error from the model, matched by output label
+      err <- simdata$data$model$model_list$err
+      err_idx <- match(outeq, pm_err_labels(err))
+      if (is.na(err_idx)) {
+        cli::cli_abort(c("x" = "The model has no error model for output {.val {outeq}}."))
+      }
+      cassay <- err[[err_idx]]$coeff
 
       # get the simulated outputs
       obs <- simdata$data$obs |> filter(outeq == !!outeq)
@@ -364,7 +377,6 @@ PM_opt <- R6::R6Class(
         ntemp <- nsubs / nrow(popPoints)
         pH <- rep(pH, ntemp)
         pH <- pH / ntemp
-        numeqt <- max(obs$outeq)
 
 
         # make the weighting Matrix
@@ -383,7 +395,7 @@ PM_opt <- R6::R6Class(
             stop("Relative weights do not sum to 1.\n")
           } else {
             if ("auc" %in% wtnames) {
-              auc <- make_AUC(obs)
+              auc <- make_AUC(obs, out ~ time | nsim, outeq = outeq)
               sqdiff <- matrix(sapply(1:nsubs, function(x) (auc$tau[x] - auc$tau)^2), nrow = nsubs)
               cbar <- cbar_make1(sqdiff)
               Cbar0[, , 2] <- weight$auc * cbar / mean(cbar)
@@ -461,7 +473,8 @@ PM_opt <- R6::R6Class(
         bayesRisk = bayesRisk,
         all_mm = mm_res,
         simdata = simdata,
-        mmInt = mmInt
+        mmInt = mmInt,
+        outeq = outeq
       )
       return(all_res)
     },
@@ -820,7 +833,8 @@ PM_opt <- R6::R6Class(
 #' @param times Format the vertical lines for optimal times. Default is
 #' dashed red line. r template("line")`
 #' @param print If `TRUE`, will print the plotly object and return it. If `FALSE`, will only return the plotly object.
-#' @param ... Other parameters to pass to [plot.PM_sim].
+#' @param ... Other parameters to pass to [plot.PM_sim]. The default `outeq`
+#' is the output that was optimized.
 #' @return Plots the simulation profiles with MM optimal times indicated as vertical lines.
 #' @author Michael Neely
 #' @seealso [plot.PM_sim]
@@ -834,6 +848,8 @@ plot.PM_opt <- function(x, line = list(probs = NA), times = T, print = TRUE, ...
   arglist <- list(...)
   arglist$quiet <- TRUE
   arglist$line <- line
+  # plot the optimized output unless another is requested
+  if (is.null(arglist$outeq)) arglist$outeq <- x$outeq
 
 
   p <- do.call(plot.PM_sim, c(list(x = x$simdata), arglist))$p

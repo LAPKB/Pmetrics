@@ -81,7 +81,9 @@ PM_pta <- R6::R6Class(
     #' to make the success less than the target ratio, eg -122.
     #' @param success A vector specifying the success statistics, e.g. 0.4 for proportion time (end-start) above target, and/or 100 for max:target.
     #' For example `success = 0.4` or `success = c(0.4, 100)`. The length must be the same as for `target` and `target_type`.
-    #' @param outeq An integer specifying the number of the simulated output equation to use. Default is 1.
+    #' @param outeq The label of the simulated output to use, matched by name
+    #' against the output labels in `simdata` (e.g. `1` or `"cp"`; numbers are
+    #' matched as labels). Default is `NULL`, which uses the first output label.
     #' @param free_fraction Proportion of free, active drug, expressed as a numeric value >=0 and <=1.  Default is 1, i.e.,
     #' 100% free drug or 0% protein binding.
     #' @param start Specify the time to begin PTA calculations. Default is a vector with the first observation time for subjects
@@ -159,7 +161,7 @@ PM_pta <- R6::R6Class(
     #'                  start = 120, end = 144)
     #' }
 
-    initialize = function(simdata, simlabels, target, target_type, success, outeq = 1,
+    initialize = function(simdata, simlabels, target, target_type, success, outeq = NULL,
                           free_fraction = 1, start = 0, end = Inf, icen = "median", occasion = 1,
                           ..., block = lifecycle::deprecated()) { # dots are for deprecated arguments
 
@@ -325,7 +327,7 @@ PM_pta <- R6::R6Class(
     }
   ), # end public
   private = list(
-    make = function(simdata, simlabels, target, target_type, success, outeq = 1,
+    make = function(simdata, simlabels, target, target_type, success, outeq = NULL,
                     free_fraction = 1, start = 0, end = Inf, icen = "median", occasion = 1) {
       if (is.numeric(target) | inherits(target, "PMpta.targ")) {
         target <- list(target) # make a list
@@ -427,16 +429,18 @@ PM_pta <- R6::R6Class(
 
       #### PREPARE DATA
 
-      # check outeq
-      if (!outeq %in% simdata[[1]]$outeq) {
-        cli::cli_abort(c("x" = "There are no simulated outputs for output equation {outeq}. Aborting."))
+      # resolve the output label; NULL selects the first output
+      available_outeq <- pm_label_col(simdata[[1]]$outeq)
+      if (!is.null(outeq) && !all(pm_label_col(outeq) %in% available_outeq)) {
+        cli::cli_abort(c("x" = "There are no simulated outputs for output {.val {outeq}}. Aborting."))
       }
+      outeq <- pm_resolve_labels(outeq, available_outeq)[1]
 
-      # filter and multiply free fraction
+      # filter and multiply free fraction; the output label is kept as is
       simdata <- purrr::map(1:n_reg, \(x) {
         simdata[[x]] <- simdata[[x]] |>
-          filter(outeq == !!outeq, !is.na(out)) |>
-          mutate(outeq = 1) # after filter, change to 1
+          mutate(outeq = pm_label_col(outeq)) |>
+          filter(outeq == !!outeq, !is.na(out))
         simdata[[x]]$out <- simdata[[x]]$out * free_fraction
         simdata[[x]]
       })
@@ -588,7 +592,8 @@ PM_pta$load <- function(file_name = "PMpta.rds") {
 
 pta_auc <- function(sims, .target, .simTarg, .start, .end, .pb) {
   .pb$tick()
-  auc <- rlang::try_fetch(make_AUC(sims, out ~ time | nsim, start = .start, end = .end),
+  # sims are already filtered to one output, so make_AUC uses that label
+  auc <- rlang::try_fetch(make_AUC(sims, out ~ time | nsim, outeq = unique(sims$outeq)[1], start = .start, end = .end),
     error = function(e) {
       cli::cli_warn("Unable to generate AUC.", parent = e)
       return(NA)
@@ -796,7 +801,8 @@ makePTAtarget <- function(x) {
 #' argument to the y axis, but for PTA plots, the x axis is the more common axis to log transform.
 #' Use the plotly `plotly::schema()` command in the console and navigate to layout > layoutAttributes > xaxis > type.
 #' Example: `log = T`
-#' @param outeq `r template("outeq")`
+#' @param outeq Not used. The output is chosen when the PTA is made with
+#' [PM_pta]'s `outeq` argument.
 #' @param line Controls characteristics of lines.
 #' This argument maps to the plotly line object.
 #' It can be boolean or a list.
@@ -885,7 +891,7 @@ plot.PM_pta <- function(
   include, exclude,
   type = "pta",
   mult = 1,
-  outeq = 1,
+  outeq = NULL,
   line = TRUE,
   marker = TRUE,
   ci = 0.9,

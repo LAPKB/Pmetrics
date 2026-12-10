@@ -23,7 +23,7 @@ test_that("plot.PM_data supports multi-output and grouping options", {
     dplyr::filter(evid == 0, outeq == 1)
 
   obs2 <- obs1
-  obs2$outeq <- 2
+  obs2$outeq <- "2"
   obs2$out <- obs1$out * stats::runif(nrow(obs1), min = 0.10, max = 0.30)
 
   cens_idx <- obs2$out < 0.5
@@ -41,6 +41,8 @@ test_that("plot.PM_data supports multi-output and grouping options", {
   p1 <- dat2$plot(outeq = 1, print = FALSE)
   p2 <- dat2$plot(outeq = 2, print = FALSE)
   p12 <- dat2$plot(outeq = 1:2, print = FALSE)
+  p12_chr <- dat2$plot(outeq = c("1", "2"), print = FALSE)
+  expect_s3_class(p12_chr, "plotly")
 
   expect_s3_class(p1, "plotly")
   expect_s3_class(p2, "plotly")

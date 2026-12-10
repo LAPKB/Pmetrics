@@ -139,20 +139,10 @@ PM_cycle <- R6::R6Class(
 
 
       if (file.exists(file.path(path, "pred.csv"))) {
-        op_raw <- readr::read_csv(
-          file = file.path(path, "pred.csv"),
-          col_types = list(
-            time = readr::col_double(),
-            outeq = readr::col_integer(),
-            block = readr::col_integer(),
-            obs = readr::col_double(),
-            cens = readr::col_character(),
-            pop_mean = readr::col_double(),
-            pop_median = readr::col_double(),
-            post_mean = readr::col_double(),
-            post_median = readr::col_double()
-          ), show_col_types = FALSE
-        ) |> filter(!is.na(obs))
+        op_raw <- pm_read_pred_csv(file.path(path, "pred.csv")) # in PM_op.R
+        # Legacy results named gamma/lambda columns by 0-based output slot.
+        legacy <- isTRUE(attr(op_raw, "legacy"))
+        op_raw <- op_raw |> filter(!is.na(obs))
       } else if (inherits(data, "PM_cycle")) { # file not there, and already PM_op
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_cycle_data", "list")
@@ -168,6 +158,9 @@ PM_cycle <- R6::R6Class(
 
       if (file.exists(file.path(path, "settings.json"))) {
         config <- jsonlite::fromJSON(file.path(path, "settings.json"))
+        # Read error models unsimplified, so a legacy slot-indexed array stays an
+        # unnamed list rather than being collapsed into a data frame.
+        error_models <- jsonlite::read_json(file.path(path, "settings.json"))$errormodels$models
       } else if (inherits(data, "PM_cycle") & !is.null(data$data)) { # file not there, and already PM_op
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_cycle_data", "list")
@@ -197,7 +190,7 @@ PM_cycle <- R6::R6Class(
 
 
       cycle_data <- raw |>
-        pivot_longer(cols = ends_with(c("mean", "median", "sd"))) |>
+        pivot_longer(cols = ends_with(c(".mean", ".median", ".sd")) & !starts_with("gamlam")) |>
         separate_wider_delim(name, delim = ".", names = c("parameter", "statistic"))
 
       num_params <- nrow((config$parameters$parameters))
@@ -234,38 +227,44 @@ PM_cycle <- R6::R6Class(
           x / dplyr::first(x)
         }))
 
-      observed_outeq <- sort(unique(normalize_engine_index(op_raw$outeq)))
-      n_out <- max(observed_outeq, na.rm = TRUE)
-      n_cyc <- max(cycle_data$cycle)
+      observed_outeq <- unique(op_raw$outeq)
 
       # gamlam
-      model_types <- decode_error_model_rows(config$errormodels$models, op_raw$outeq) |>
+      model_types <- decode_error_model_rows(error_models, op_raw$outeq) |>
         dplyr::filter(.data$outeq %in% observed_outeq) |>
         dplyr::select(outeq, type)
 
-      gamlam <- raw |> select(starts_with("gamlam"))
-      if (ncol(gamlam) == 0) {
+      gamlam_cols <- grep("^gamlam", names(raw), value = TRUE)
+      if (length(gamlam_cols) == 0) {
         gamlam <- tibble::tibble(
           cycle = numeric(),
           value = numeric(),
-          outeq = numeric(),
+          outeq = character(),
           type = character()
         )
       } else {
-        if (ncol(gamlam) == 1 && n_out > 1) {
-          gamlam <- cbind(gamlam, replicate((n_out - 1), gamlam[, 1]))
+        # Columns are `gamlam.<output label>`, written in key order rather than
+        # model order, so they are matched to outputs by name, never by position.
+        gamlam <- raw |>
+          select(cycle, all_of(gamlam_cols)) |>
+          pivot_longer(cols = -cycle, names_to = "outeq", values_to = "value")
+        if (identical(gamlam_cols, "gamlam")) {
+          # Oldest results: a single value shared by all outputs.
+          gamlam <- gamlam |>
+            select(-outeq) |>
+            tidyr::crossing(outeq = model_types$outeq)
+        } else {
+          gamlam <- gamlam |>
+            mutate(outeq = sub("^gamlam\\.", "", outeq))
+          if (legacy) {
+            # Before PMcore 0.30, gamlam.<k> named the 0-based output slot.
+            gamlam$outeq <- pm_label_col(suppressWarnings(as.numeric(gamlam$outeq)) + 1)
+          }
         }
         gamlam <- gamlam |>
-          pivot_longer(
-            cols = everything(),
-            values_to = "value", names_to = c("type", "outeq"),
-            names_sep = "\\."
-          ) |>
-          mutate(cycle = rep(1:n_cyc, each = n_out)) |>
-          select(cycle, value, outeq) |>
-          arrange(cycle, outeq) |>
-          mutate(outeq = normalize_engine_index(as.numeric(outeq))) |>
-          dplyr::right_join(model_types, by = "outeq")
+          dplyr::inner_join(model_types, by = "outeq") |>
+          arrange(cycle, match(outeq, pm_sort_labels(outeq))) |>
+          select(cycle, value, outeq, type)
       }
 
 
@@ -559,9 +558,9 @@ plot.PM_cycle <- function(
         names_sep = "\\.",
         values_drop_na = FALSE
       ) |>
-      dplyr::mutate(outeq = normalize_engine_index(as.numeric(outeq))) |>
+      dplyr::mutate(outeq = pm_legacy_outeq(outeq)) |>
       dplyr::select(cycle, value, outeq, type) |>
-      dplyr::arrange(cycle, outeq)
+      dplyr::arrange(cycle, match(outeq, pm_sort_labels(outeq)))
   }
 
   # Use the reconstructed gamlam for plotting when needed; otherwise use
@@ -570,7 +569,7 @@ plot.PM_cycle <- function(
   p3 <- gamlam_plot |>
     mutate(
       type = ifelse(type == "Additive", "Lambda", "Gamma"),
-      outeq = as.factor(outeq),
+      outeq = factor(outeq, levels = pm_sort_labels(outeq)),
       # Create list-column for customdata with multiple values per point
       text = paste0("Outeq ", outeq, "<br>", type)
     ) |>

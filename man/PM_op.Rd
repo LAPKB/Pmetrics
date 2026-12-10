@@ -50,7 +50,7 @@ or individual predictions based on Bayesian posterior parameter value distributi
 
     \item{\code{icen}}{Predictions based on mean or median of Bayesian \code{pred.type}parameter values}
 
-    \item{\code{outeq}}{output equation number}
+    \item{\code{outeq}}{output equation label (character), e.g. \code{"1"} or \code{"cp"}}
 
     \item{\code{occasion}}{Observation occasion number for each subject; occasions are
 delimited by dose reset events (\code{EVID = 4}).}

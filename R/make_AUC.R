@@ -25,7 +25,9 @@
 #' time for each subject.  Subjects with insufficient data for a specified interval will have
 #' AUC calculated for the available data, not to exceed the specified interval.
 #' @param icen `r template("icen")` Only relevant for PMpost or PMpop objects.
-#' @param outeq `r template("outeq")`
+#' @param outeq `r template("outeq")` Default is `NULL`, which uses the first
+#' output label in the data. Data without an `outeq` column are treated as a
+#' single output with the requested label.
 #' @param occasion `r template("occasion")`
 #' @param block `r lifecycle::badge("deprecated")` Use `occasion` instead.
 #' @param method Default is "linear" for AUC trapezoidal calculation.  Any other value will result in
@@ -55,7 +57,7 @@ make_AUC <- function(
   include = NULL, exclude = NULL,
   start = 0, end = Inf,
   icen = "median",
-  outeq = 1, occasion = 1,
+  outeq = NULL, occasion = 1,
   method = "linear",
   addZero = FALSE,
   block = lifecycle::deprecated()
@@ -126,8 +128,12 @@ make_AUC <- function(
 
   # create dummy variables if missing
   if (!group %in% names(data2)) data2[[group]] <- 1 # add id if missing
-  if (!"outeq" %in% names(data2)) data2$outeq <- 1 # add outeq if missing
+  if (!"outeq" %in% names(data2)) { # add outeq if missing, as the requested label
+    data2$outeq <- if (is.null(outeq)) "1" else pm_label_col(outeq)[1]
+  }
   data2 <- PM_upgrade(data2)
+  data2$outeq <- pm_label_col(data2$outeq) # outputs are labels
+  outeq <- pm_resolve_labels(outeq, data2$outeq)
   if (!"occasion" %in% names(data2)) data2$occasion <- 1
   if (!"icen" %in% names(data2)) data2$icen <- "median" # add icen if missing
   if (is.null(include)) include <- unique(data2[[group]])
@@ -139,7 +145,7 @@ make_AUC <- function(
   # filter to create object to pass to auc calculation
   data3 <- data2 |>
     dplyr::filter(
-      outeq == !!outeq,
+      .data$outeq %in% .env$outeq,
       .data$occasion %in% .env$occasion,
       !!rlang::sym(group) %in% include,
       !(!!rlang::sym(group)) %in% exclude,

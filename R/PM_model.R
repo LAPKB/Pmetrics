@@ -44,9 +44,9 @@
 #'
 #' `dsl` is one character string containing the model source. Route and output
 #' labels declared in the DSL are the labels Pmetrics expects in the data's
-#' `INPUT` and `OUTEQ` columns. Purely numeric identifiers in the data are
-#' canonicalised to the `input_n` / `outeq_n` form pharmsol requires, so
-#' `INPUT = 1` matches a route declared as `input_1`.
+#' `INPUT` and `OUTEQ` columns, matched by exact name. A numeric identifier is
+#' a plain label, so `INPUT = 1` matches a route declared as `1` and
+#' `OUTEQ = cp` matches an output declared as `cp`.
 #'
 #' **Some notes on the example at the end of this help page:**
 #'
@@ -601,12 +601,10 @@ PM_model <- R6::R6Class(
       } else {
         NA_integer_
       }
-      n_out <- get_assignments(self$arg_list$out, "y")
-      n_out_slots <- if (type == "Analytical") {
-        index_vector_size(get_max_index(self$arg_list$out, "y"))
-      } else {
-        NA_integer_
-      }
+      # Outputs are identified by label (`y[1]`, `y[cp]`), in declaration order.
+      outputs <- out_block_labels(self$arg_list$out)
+      n_out <- length(outputs)
+      n_out_slots <- if (type == "Analytical") n_out else NA_integer_
       n_drug <- if (type == "Analytical") {
         template_n_drug
       } else {
@@ -744,10 +742,15 @@ PM_model <- R6::R6Class(
       if (length(self$arg_list$err) != n_out) {
         msg <- c(msg, "There must be one error model for each output equation.")
       }
-      # Validate the output equation each error model is declared for. R-defined
-      # models declare outputs as `y[i]`, whose canonical labels are `outeq_i`.
+      # A bare label such as `y[cp]` must not reuse a variable name.
+      label_conflicts <- label_name_conflicts(self$arg_list)
+      if (length(label_conflicts) > 0) {
+        msg <- c(msg, "Input or output label{?s} {.val {label_conflicts}} {?is/are} also used as a parameter, covariate or variable name. Rename one of them.")
+      }
+      # Validate the output each error model is declared for. R-defined models
+      # declare outputs as `y[label]`, and error models name that label.
       if (!is.null(self$arg_list$err) && length(self$arg_list$err) > 0) {
-        model_outputs <- pm_output_label(seq_len(n_out))
+        model_outputs <- outputs
         is_err <- vapply(self$arg_list$err, inherits, logical(1), "PM_err")
         if (!all(is_err)) {
           msg <- c(msg, "Each error model must be created with {.fn additive} or {.fn proportional}.")
@@ -781,6 +784,7 @@ PM_model <- R6::R6Class(
         n_drug_slots = n_drug_slots,
         n_out = n_out,
         n_out_slots = n_out_slots,
+        outputs = outputs,
         parameters = parameters,
         covariates = covariates,
         err = err,
@@ -798,6 +802,8 @@ PM_model <- R6::R6Class(
 
       # this one needs to be capital
       self$model_list$type <- type
+      # Labels are matched by exact name, so their case is kept.
+      self$model_list$outputs <- outputs
 
 
       # Abort if errors
@@ -1109,14 +1115,14 @@ PM_model <- R6::R6Class(
 
       # bolus and infusions
       if (self$model_list$type == "ODE") { # only need to check these for ODE models
-        data_inputs <- pm_input_label(data$standard_data$input)
+        data_inputs <- as.character(data$standard_data$input)
         bolus <- unique(data_inputs[data$standard_data$dur == 0]) |> purrr::discard(~ is.na(.x))
         infusion <- unique(data_inputs[data$standard_data$dur > 0]) |> purrr::discard(~ is.na(.x))
         if (length(bolus) > 0) {
           model_bolus <- if (isTRUE(self$model_list$from_dsl)) {
             self$model_list$route_inputs$bolus
           } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "bolus"))
+            eqn_route_inputs(self$arg_list$eqn, "bolus")
           }
           missing_bolus <- setdiff(bolus, model_bolus)
           if (length(missing_bolus) > 0) {
@@ -1132,7 +1138,7 @@ PM_model <- R6::R6Class(
           model_infusion <- if (isTRUE(self$model_list$from_dsl)) {
             self$model_list$route_inputs$infusion
           } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "infusion"))
+            eqn_route_inputs(self$arg_list$eqn, "infusion")
           }
           missing_infusion <- setdiff(infusion, model_infusion)
           if (length(missing_infusion) > 0) {
@@ -1423,11 +1429,6 @@ PM_model <- R6::R6Class(
       # Persist the DSL source alongside the run inputs for reproducibility.
       if (is.null(self$dsl)) self$compile(quiet = TRUE)
       writeLines(self$dsl, normalizePath(file.path(path_run, "inputs", "model.txt"), mustWork = FALSE))
-      # Rewrite the backend's copy of the data so INPUT/OUTEQ carry the same
-      # labels the DSL declares.
-      label_data_csv(
-        normalizePath(file.path(path_run, "inputs", "gendata.csv"), mustWork = FALSE)
-      )
 
       # Get ranges and calculate points
       ranges <- lapply(self$model_list$pri, function(x) {
@@ -1646,15 +1647,14 @@ PM_model <- R6::R6Class(
           cli::cli_abort(c("x" = "Model must be prepared before simulating."))
         }
       }
-      # Label the backend's copy of the data to match the DSL.
-      label_data_csv(temp_csv)
       sim <- simulate_all(
         temp_csv,
         self$dsl,
         theta,
         solver = self$model_list$solver
       )
-      sim$outeq <- sim$outeq + 1L
+      # `outeq` is the output label (e.g. "1" or "cp"), never a slot.
+      sim$outeq <- as.character(sim$outeq)
       sim$state_index <- sim$state_index + 1L
 
       return(sim)
@@ -1812,14 +1812,15 @@ PM_model <- R6::R6Class(
         "\n  err = list(\n",
         purrr::map_chr((arg_list$err), \(i) {
           sprintf(
-            "    %s(%i, c(%.1f, %.1f, %.1f, %.1f)%s)",
+            "    %s(%i, c(%.1f, %.1f, %.1f, %.1f)%s, outeq = %s)",
             i$type,
             i$initial,
             ifelse(length(i$coeff) >= 1, i$coeff[1], 0),
             ifelse(length(i$coeff) >= 2, i$coeff[2], 0),
             ifelse(length(i$coeff) >= 3, i$coeff[3], 0),
             ifelse(length(i$coeff) >= 4, i$coeff[4], 0),
-            ifelse(i$fixed, ", fixed = TRUE", "")
+            ifelse(i$fixed, ", fixed = TRUE", ""),
+            pm_err_label_code(i)
           )
         }) |> paste(collapse = ",\n"),
         "\n  )"
@@ -1938,7 +1939,7 @@ PM_model <- R6::R6Class(
           cli::cli_abort("When named, every value in {.arg err} must have a unique output name.")
         }
         output_names <- tolower(outputs)
-        normalized_err_names <- tolower(pm_output_label(err_names))
+        normalized_err_names <- tolower(err_names)
         missing_err <- outputs[!output_names %in% normalized_err_names]
         extra_err <- err_names[!normalized_err_names %in% output_names]
         if (length(missing_err) > 0 || length(extra_err) > 0) {
@@ -2229,9 +2230,10 @@ validate_ode_solver <- function(solver) {
 #' @param initial Initial value for lambda
 #' @param coeff Vector of coefficients defining assay error polynomial
 #' @param fixed Estimate if `FALSE` (default).
-#' @param outeq The output equation this error model applies to, given either as
-#' the number used in the model's `out` block (e.g. `outeq = 2` for `Y[2]`) or as
-#' an output label declared in a DSL model. Defaults to `1`.
+#' @param outeq The label of the output this error model applies to: the index
+#' used in the model's `out` block (e.g. `outeq = 2` for `y[2]`, or
+#' `outeq = "cp"` for `y[cp]`) or an output label declared in a DSL model.
+#' Labels are matched by name, never by position. Defaults to `1`.
 #' @export
 additive <- function(initial, coeff, fixed = FALSE, outeq = 1) {
   PM_err$new(type = "additive", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
@@ -2246,9 +2248,10 @@ additive <- function(initial, coeff, fixed = FALSE, outeq = 1) {
 #' @param initial Initial value for gamma
 #' @param coeff Vector of coefficients defining assay error polynomial
 #' @param fixed Estimate if `FALSE` (default).
-#' @param outeq The output equation this error model applies to, given either as
-#' the number used in the model's `out` block (e.g. `outeq = 2` for `Y[2]`) or as
-#' an output label declared in a DSL model. Defaults to `1`.
+#' @param outeq The label of the output this error model applies to: the index
+#' used in the model's `out` block (e.g. `outeq = 2` for `y[2]`, or
+#' `outeq = "cp"` for `y[cp]`) or an output label declared in a DSL model.
+#' Labels are matched by name, never by position. Defaults to `1`.
 #' @export
 proportional <- function(initial, coeff, fixed = FALSE, outeq = 1) {
   PM_err$new(type = "proportional", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
@@ -2291,14 +2294,32 @@ PM_err <- R6::R6Class(
 # through plain functions rather than R6 methods: objects saved by an older
 # class definition still carry the fields, but not any newer methods.
 
-# The canonical pharmsol output label an error model applies to. An error model
-# that does not name an output applies to the output at its position in `err`.
+# The output label an error model applies to. Labels are matched by name, so an
+# error model must name its output; it is never bound by its position in `err`.
+# The one exception is an error model saved before Pmetrics 3.2, which has no
+# `outeq` field at all: those models always applied to the output at their
+# position, so that output number is their label.
 pm_err_label <- function(e, position) {
-  oq <- e$outeq
-  if (length(oq) != 1 || is.na(oq) || !nzchar(as.character(oq))) {
-    oq <- position
+  if (inherits(e, "R6") && !"outeq" %in% names(e)) {
+    return(as.character(position))
   }
-  pm_output_label(oq)
+  oq <- e$outeq
+  if (length(oq) != 1 || is.na(oq) || !nzchar(trimws(as.character(oq)))) {
+    cli::cli_abort(c(
+      "x" = "Error model {position} does not name the output it applies to.",
+      "i" = "Set {.arg outeq} to the output label, for example {.code additive(1, c(0.1, 0.1, 0, 0), outeq = 1)}."
+    ), call = NULL)
+  }
+  if (is.numeric(oq)) {
+    return(format(as.integer(oq), scientific = FALSE))
+  }
+  trimws(as.character(oq))
+}
+
+# The `outeq = ...` argument that recreates an error model in R code.
+pm_err_label_code <- function(e, position = 1) {
+  label <- pm_err_label(e, position)
+  if (grepl("^[0-9]+$", label)) label else sprintf("\"%s\"", label)
 }
 
 # The error model as the plain list the Rust backend expects.
@@ -2549,7 +2570,7 @@ plot.PM_model <- function(x,
     map(
       purrr::keep,
       stringr::str_detect,
-      stringr::regex("Y\\[\\d+\\]", ignore_case = TRUE)
+      stringr::regex("Y\\[[^]]+\\]", ignore_case = TRUE)
     ) |>
     unlist()
 
@@ -2728,7 +2749,8 @@ plot.PM_model <- function(x,
       # Extract output number from y[i]
       if (is.call(lhs) && as.character(lhs[[1]]) == "[" &&
         length(lhs) >= 3 && as.character(lhs[[2]]) == "y") {
-        output_num <- as.numeric(as.character(lhs[[3]]))
+        # The output label, e.g. "1" for y[1] or "cp" for y[cp].
+        output_num <- pm_index_label(lhs[[3]])
 
         # Convert RHS to string representation
         rhs_str <- deparse(rhs, width.cutoff = 500)

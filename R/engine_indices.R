@@ -1,8 +1,95 @@
+# Input and output labels -------------------------------------------------
+#
+# PMcore and pharmsol identify dose inputs (`INPUT`) and output equations
+# (`OUTEQ`) by *label*: a string matched by exact name, never by position. A
+# numeric label is a plain name, so `"1"` matches output `1`, while `"01"` is a
+# different label. Every R object therefore stores `input` and `outeq` as
+# character. Comparisons such as `outeq == 1` still work through R's coercion,
+# but a label must never be used as an index (`x[outeq]`, `1:max(outeq)`).
+
+# Coerce a column of input or output identifiers to character labels.
+# Numbers are written without a trailing `.0` or scientific notation, blanks
+# become NA, and factors are read by their level.
+pm_label_col <- function(x) {
+  if (is.null(x)) {
+    return(x)
+  }
+  if (is.factor(x)) {
+    x <- as.character(x)
+  }
+  if (is.numeric(x) || is.logical(x)) {
+    out <- rep(NA_character_, length(x))
+    ok <- !is.na(x)
+    out[ok] <- format(as.numeric(x[ok]), trim = TRUE, scientific = FALSE, drop0trailing = TRUE)
+    x <- out
+  }
+  x <- trimws(as.character(x))
+  x[!is.na(x) & (x == "" | x == ".")] <- NA_character_
+  # pharmsol reads an integer written with a zero fraction ("1.0", "2.00") as
+  # the integer label; "01" and "1.5" stay as they are.
+  zero_fraction <- !is.na(x) & grepl("^[0-9]+\\.0*$", x)
+  x[zero_fraction] <- sub("\\..*$", "", x[zero_fraction])
+  x
+}
+
+# Unique labels in display order: numeric-looking labels first, in numeric order
+# ("2" before "10"), then the others alphabetically. For legends, loops and
+# summaries only; the order carries no meaning for the backend.
+pm_sort_labels <- function(x) {
+  if (length(x) == 0) {
+    return(character(0))
+  }
+  x <- unique(pm_label_col(x))
+  x <- x[!is.na(x)]
+  n <- suppressWarnings(as.numeric(x))
+  x[order(is.na(n), n, x)]
+}
+
+# The distinct output (or input) labels present in a vector, in display order.
+pm_output_labels <- function(x) {
+  pm_sort_labels(x)
+}
+
+# Resolve a user-supplied `outeq` (or `input`) selection against the labels
+# that exist. NULL selects the first available label. Unknown labels abort with
+# the list of labels that can be used.
+pm_resolve_labels <- function(selection, available, arg = "outeq", call = rlang::caller_env()) {
+  available <- pm_sort_labels(available)
+  if (is.null(selection) || length(selection) == 0) {
+    if (length(available) == 0) {
+      return(character(0))
+    }
+    return(available[1])
+  }
+  selection <- unique(pm_label_col(selection))
+  selection <- selection[!is.na(selection)]
+  unknown <- setdiff(selection, available)
+  if (length(unknown) > 0) {
+    cli::cli_abort(
+      c(
+        "x" = "{.arg {arg}} {.val {unknown}} {?is/are} not present.",
+        "i" = "Available label{?s}: {.val {available}}."
+      ),
+      call = call
+    )
+  }
+  selection
+}
+
+# Label of the output an error model in a legacy (slot-indexed) result applied
+# to. Results written before PMcore 0.30 stored outputs as 0-based slots; they
+# are shifted to the 1-based numbers the user wrote in the model and returned as
+# labels. Use only for results whose files predate labels.
+pm_legacy_outeq <- function(x) {
+  pm_label_col(normalize_engine_index(x))
+}
+
+# Shift 0-based engine slots to 1-based numbers. Legacy results only.
 normalize_engine_index <- function(x) {
   if (length(x) == 0 || all(is.na(x))) {
     return(x)
   }
-
+  x <- suppressWarnings(as.numeric(as.character(x)))
   if (min(x, na.rm = TRUE) == 0) {
     return(x + 1)
   }
@@ -10,16 +97,30 @@ normalize_engine_index <- function(x) {
   x
 }
 
-decode_error_model_rows <- function(models, observed_outeq) {
+# TRUE when a `settings.json` error-model set is keyed by output label (PMcore
+# 0.30 and later) rather than stored as a slot-indexed array.
+pm_error_models_are_labelled <- function(models) {
+  !is.null(names(models)) && all(nzchar(names(models)))
+}
+
+# One row per error model, with the output label it applies to, its type and its
+# assay error polynomial coefficients.
+#
+# `models` is the `errormodels$models` element of `settings.json`. Current
+# results key it by output label. Legacy results stored a slot-indexed array,
+# sometimes with a leading "None" placeholder; those are aligned with the
+# outputs observed in the data (`observed_outeq`) and converted to labels.
+decode_error_model_rows <- function(models, observed_outeq = NULL) {
+  empty <- tibble::tibble(
+    outeq = character(),
+    type = character(),
+    c0 = numeric(),
+    c1 = numeric(),
+    c2 = numeric(),
+    c3 = numeric()
+  )
   if (length(models) == 0) {
-    return(tibble::tibble(
-      outeq = numeric(),
-      type = character(),
-      c0 = numeric(),
-      c1 = numeric(),
-      c2 = numeric(),
-      c3 = numeric()
-    ))
+    return(empty)
   }
 
   decode_one_model <- function(model, outeq) {
@@ -41,20 +142,28 @@ decode_error_model_rows <- function(models, observed_outeq) {
     tibble::tibble(
       outeq = outeq,
       type = model_type,
-      c0 = purrr::pluck(poly, "c0", .default = 0),
-      c1 = purrr::pluck(poly, "c1", .default = 0),
-      c2 = purrr::pluck(poly, "c2", .default = 0),
-      c3 = purrr::pluck(poly, "c3", .default = 0)
+      c0 = as.numeric(purrr::pluck(poly, "c0", .default = 0)),
+      c1 = as.numeric(purrr::pluck(poly, "c1", .default = 0)),
+      c2 = as.numeric(purrr::pluck(poly, "c2", .default = 0)),
+      c3 = as.numeric(purrr::pluck(poly, "c3", .default = 0))
     )
   }
 
+  if (pm_error_models_are_labelled(models)) {
+    rows <- purrr::imap(models, function(model, label) decode_one_model(model, label))
+    rows <- dplyr::bind_rows(rows)
+    # Display order, independent of the JSON key order.
+    return(rows[match(pm_sort_labels(rows$outeq), rows$outeq), ])
+  }
+
+  # Legacy slot-indexed array.
+  models <- as.list(models)
   observed_outeq <- normalize_engine_index(observed_outeq)
   observed_outeq <- sort(unique(observed_outeq[!is.na(observed_outeq)]))
 
   if (length(observed_outeq) == 0) {
-    return(purrr::imap_dfr(models, function(model, idx) {
-      decode_one_model(model, idx)
-    }))
+    rows <- purrr::imap(models, function(model, idx) decode_one_model(model, as.character(idx)))
+    return(dplyr::bind_rows(rows))
   }
 
   shift <- length(models) - max(observed_outeq, na.rm = TRUE)
@@ -67,7 +176,8 @@ decode_error_model_rows <- function(models, observed_outeq) {
     model_indices <- observed_outeq
   }
 
-  purrr::map2_dfr(model_indices, observed_outeq, function(model_idx, out_idx) {
-    decode_one_model(models[[model_idx]], out_idx)
+  rows <- purrr::map2(model_indices, observed_outeq, function(model_idx, out_idx) {
+    decode_one_model(models[[model_idx]], pm_label_col(out_idx))
   })
+  dplyr::bind_rows(rows)
 }

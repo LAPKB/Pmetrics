@@ -23,18 +23,18 @@ build_passthrough_ode_model <- function(solver = NULL) {
   )
 }
 
-test_that("ODE generation produces 1-based labels and an explicit infusion term", {
+test_that("ODE generation uses bare numeric labels and an explicit infusion term", {
   mod <- build_passthrough_ode_model("TSIT45")
   mod$compile(quiet = TRUE)
   dsl <- mod$dsl
 
   testthat::expect_match(dsl, "kind = ode")
-  testthat::expect_match(dsl, "infusion(input_1)", fixed = TRUE)
+  testthat::expect_match(dsl, "infusion(1)", fixed = TRUE)
   testthat::expect_false(grepl("->", dsl, fixed = TRUE))
   testthat::expect_match(dsl, "dx\\(x1\\)")
-  testthat::expect_match(dsl, "out\\(outeq_1\\)")
-  # Outputs are 1-based to match the Pmetrics data OUTEQ column.
-  testthat::expect_false(grepl("outeq_0", dsl, fixed = TRUE))
+  testthat::expect_match(dsl, "out\\(1\\)")
+  # Labels are plain names that match the data OUTEQ column; no prefixes.
+  testthat::expect_false(grepl("outeq_|input_", dsl))
 
   # The DSL model compiles just-in-time and reports its parameters.
   testthat::expect_equal(

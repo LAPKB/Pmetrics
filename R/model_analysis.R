@@ -93,6 +93,12 @@ has_nonliteral_index <- function(fn_or_expr, targets) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
         idx <- expr[[3]]
+        # Inputs and outputs are indexed by label, which may also be a bare
+        # name (`y[cp]`) or a string (`y["cp"]`).
+        if (target_name %in% pm_label_targets() &&
+          (is.symbol(idx) || (is.character(idx) && length(idx) == 1))) {
+          return(FALSE)
+        }
         return(!(is.numeric(idx) && length(idx) == 1))
       }
     }

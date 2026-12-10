@@ -43,7 +43,7 @@ fn simulate_one(
         .ok_or_else(|| anyhow::anyhow!("Data set contains no subjects"))?;
 
     let solver = solver.into_option();
-    let model = executor::compile_dsl(model_source, solver.as_deref())?;
+    let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
     let rows = executor::simulate_model(&model, first_subject, spp, 0)?;
 
     rows.into_dataframe()
@@ -70,7 +70,7 @@ fn simulate_all(
     let data = read_data(data_path)?;
     let subjects = data.subjects();
     let solver = solver.into_option();
-    let model = executor::compile_dsl(model_source, solver.as_deref())?;
+    let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
 
     let rows: Vec<_> = theta
         .par_iter()

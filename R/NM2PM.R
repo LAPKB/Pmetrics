@@ -25,11 +25,14 @@
 #' \item ADDL is supported in both formats.  However, if NONMEM files contain an SS flag, it will be
 #' incorporated as ADDL=-1 according to Pmetrics style.
 #' \item II is the same in both formats.
-#' \item INPUT in Pmetrics is similar to CMT in NONMEM for doses.
+#' \item INPUT in Pmetrics is similar to CMT in NONMEM for doses. The CMT value of each dose
+#' becomes its INPUT label.
 #' \item DV in NONMEM becomes OUT in Pmetrics.  Ensure that the units of OUT are consistent with the
 #' units of DOSE.
 #' \item OUTEQ In Pmetrics, this is roughly equivalent to CMT in NONMEM for observation events.
-#' The lowest CMT value for any observation becomes OUTEQ=1; the next lowest becomes OUTEQ=2, etc.
+#' The CMT value of each observation becomes its OUTEQ label. INPUT and OUTEQ are labels matched
+#' by exact name (never by position) to the inputs and outputs declared in the model, so a model
+#' for data with dosing CMT 1 and observation CMT 2 must declare input `1` and output `2`.
 #' \item SS Steady state dosing is incorporated into Pmetrics as ADDL=-1.
 #' \item MDV Missing DV in NONMEM become OUT=-99 in Pmetrics.
 #' \item Covariates These are copied from NONMEM to Pmetrics.  Note that Pmetrics does not allow
@@ -128,7 +131,9 @@ NM2PM <- function(data, ctl) {
   }
   # CMT is recoverable
   if (is.na(colNums$CMT)) {
-    dataDF$CMT <- ifelse(dataDF[, colNums$EVID] == 0, 1, NA)
+    # default compartment label "1" for doses and observations
+    dataDF$CMT <- ifelse(dataDF[, colNums$EVID] %in% c(0, 1, 4), 1, NA)
+    msg <- c(msg, "There does not appear to be a CMT column in the data...setting INPUT and OUTEQ to \"1\".\n")
     colNums$CMT <- which(names(dataDF) == "CMT")
     inputs <- c(inputs, "CMT")
   } else {
@@ -304,12 +309,13 @@ NM2PM <- function(data, ctl) {
     dose = dataDF[, colNums$AMT],
     addl = addl,
     ii = ii,
-    input = ifelse(dataDF[, colNums$EVID] == 0, NA, dataDF[, colNums$CMT]),
+    # CMT values are used as the INPUT and OUTEQ labels
+    input = ifelse(dataDF[, colNums$EVID] == 0, NA_character_, pm_label_col(dataDF[, colNums$CMT])),
     out = ifelse(dataDF[, colNums$EVID] == 0,
       dataDF[, colNums$DV], NA
     ),
     outeq = ifelse(dataDF[, colNums$EVID] == 0,
-      dataDF[, colNums$CMT], NA
+      pm_label_col(dataDF[, colNums$CMT]), NA_character_
     ),
     c0 = NA, c1 = NA, c2 = NA, c3 = NA
   )
@@ -321,7 +327,9 @@ NM2PM <- function(data, ctl) {
     PMdata$dose[evid23] <- 0
     PMdata$addl[evid23] <- NA
     PMdata$ii[evid23] <- NA
-    PMdata$input[evid23] <- 1
+    # dummy doses of 0 go to the first dose input label in the data
+    first_input <- PMdata$input[-evid23][PMdata$evid[-evid23] != 0 & !is.na(PMdata$input[-evid23])][1]
+    PMdata$input[evid23] <- if (is.na(first_input)) "1" else first_input
     PMdata$out[evid23] <- NA
     PMdata$outeq[evid23] <- NA
   }
@@ -345,17 +353,16 @@ NM2PM <- function(data, ctl) {
   # fix DUR that are INF due to 0 rate
   PMdata$dur[PMdata$dur == Inf] <- 0
 
-  # fix CMT to be outeq for observations and input for doses
-  cmtObs <- unique(PMdata$outeq[PMdata$evid == 0])
-  cmtDoses <- unique(PMdata$input[PMdata$evid != 0])
+  # CMT values are kept as labels: OUTEQ for observations and INPUT for doses.
+  # Labels are matched by name, so they are not renumbered.
+  cmtObs <- pm_sort_labels(PMdata$outeq[PMdata$evid == 0])
+  cmtDoses <- pm_sort_labels(PMdata$input[PMdata$evid != 0])
 
-  outeqFac <- factor(PMdata$outeq[PMdata$evid == 0], labels = 1:length(cmtObs))
-  PMdata$outeq[PMdata$evid == 0] <- as.numeric(as.character(outeqFac))
-
-  inputFac <- factor(PMdata$input[PMdata$evid != 0], labels = 1:length(cmtDoses))
-  PMdata$input[PMdata$evid != 0] <- as.numeric(as.character(inputFac))
-
-  msg <- c(msg, "CMT changed to OUTEQ for observations and INPUT for doses; ensure that your model file is correct.\n")
+  msg <- c(msg, paste0(
+    "CMT values used as OUTEQ labels for observations (", paste(cmtObs, collapse = ", "),
+    ") and INPUT labels for doses (", paste(cmtDoses, collapse = ", "),
+    "); name the model's inputs and outputs to match.\n"
+  ))
 
   # fix MDV
   if (!is.na(colNums$MDV)) {
