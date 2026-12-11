@@ -65,7 +65,8 @@ pm_data_route_problems <- function(model, data, info = pm_model_info(model)) {
     rows <- dose_rows & !blank(data$input) & is_kind
     if (!any(rows)) next
     data_labels <- unique(as.character(data$input[rows]))
-    have <- model_routes[model_kinds == kind]
+    # a route declared without a kind accepts both bolus and infusion doses
+    have <- model_routes[is.na(model_kinds) | model_kinds %in% c(kind, "")]
     missing <- data_labels[!pm_input_label(data_labels) %in% have]
     if (length(missing) == 0) next
 

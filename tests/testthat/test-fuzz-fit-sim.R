@@ -246,6 +246,7 @@ out(cp) = central / v
 })
 
 test_that("fuzz 27: dose rows without INPUT and observations without OUTEQ give a clear error", {
+  withr::local_dir(withr::local_tempdir()) # invalid data writes errors.xlsx
   m <- r_model_1cmt()
   th <- matrix(c(0.1, 10), 1, dimnames = list(NULL, c("ke", "v")))
   d <- num_data(input = c(NA, NA, NA))
