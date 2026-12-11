@@ -13,7 +13,7 @@
   out_names = NULL,
   mult = 1,
   icen = "median",
-  outeq = 1,
+  outeq = NULL,
   occasion = 1,
   overlay = TRUE,
   legend = FALSE,
@@ -59,7 +59,8 @@ Marker colors control group display colors. When multiple output equations are d
 a vector of colors. Line colors are automatically matched to marker colors.}
 
 \item{out_names}{A character vector of names to label the output equations if \code{legend = TRUE}.
-Must be at least as long as the maximum value in \code{outeq}.
+Either named by output label, e.g. \code{c("1" = "Conc A", cp = "Conc B")}, or unnamed
+and the same length as \code{outeq}, in the same order.
 Example: \code{c("Conc A", "Conc B")} if \code{outeq = c(1, 2)}.}
 
 \item{mult}{Multiplication factor for y axis, e.g. to convert mg/L to ng/mL}
@@ -68,8 +69,10 @@ Example: \code{c("Conc A", "Conc B")} if \code{outeq = c(1, 2)}.}
 value distributions, or \code{"mean"}. Default is \code{"median"}.
 Only a single value is accepted; \code{outeq} is the sole grouping dimension.}
 
-\item{outeq}{Which output equation to plot. Default is 1.
-Default is 1, but can be multiple if present in the data, e.g. \code{1:2} or \code{c(1, 3)}.}
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Outputs are identified by label, matched exactly by name.
+Default (\code{NULL}) is the first output label, but can be multiple if present in the data,
+e.g. \code{c(1, 2)} or \code{c("cp", "ce")}.}
 
 \item{occasion}{Which observation occasion to use. Occasions are numbered within each subject and increment at dose reset events (\code{EVID = 4}).
 Default is 1, but can be multiple if present in the data, as for \code{outeq}.}

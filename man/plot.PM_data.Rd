@@ -13,7 +13,7 @@
   group = NULL,
   group_names = NULL,
   mult = 1,
-  outeq = 1,
+  outeq = NULL,
   out_names = NULL,
   occasion = 1,
   tad = FALSE,
@@ -108,12 +108,16 @@ in the data.}
 
 \item{mult}{Multiplication factor for y axis, e.g. to convert mg/L to ng/mL}
 
-\item{outeq}{Which output equation to plot. Default is 1.
-Default is 1, but can be multiple if present in the data, e.g. \code{1:2} or \code{c(1, 3)}.
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Output labels to plot, matched by exact name
+to the OUTEQ column, e.g. \code{c("1", "2")} or \code{c("cp", "ce")}. Numbers are accepted
+and treated as labels, so \code{1} selects output \code{"1"}. Default (\code{NULL}) is the first
+output label in the data (numeric labels in numeric order, then the others alphabetically).
 In the case of multiple outputs, \code{group_colors} will be used to color the lines and markers.}
 
 \item{out_names}{Character vector of names to label the outputs if \code{legend = TRUE}. These can be combined with \code{group_names}.
-The number must match the number of outputs in \code{outeq}. If missing, the default is "Output 1", "Output 2", etc.}
+Give one name per label in \code{outeq}, in the same order, or a vector named by output label.
+If missing, the default is "Output \if{html}{\out{<label>}}", e.g. "Output 1", "Output cp".}
 
 \item{occasion}{Which observation occasion to use. Occasions are numbered within each subject and increment at dose reset events (\code{EVID = 4}).
 Default is 1, but can be multiple if present in the data, as for \code{outeq}.}

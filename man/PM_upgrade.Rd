@@ -19,7 +19,9 @@ An upgraded copy of \code{x}.
 
 Upgrades data created by older Pmetrics versions to the current schema.
 In particular, the former observation-occasion column, \code{block}, is renamed
-to \code{occasion} throughout data frames embedded in the supplied object.
+to \code{occasion} throughout data frames embedded in the supplied object, and
+numeric \code{outeq} and \code{input} columns are converted to character labels, since
+outputs and inputs are identified by label rather than by number.
 
 \code{PM_upgrade()} is called automatically by Pmetrics object constructors, so
 most users only need it when working directly with an older saved data frame

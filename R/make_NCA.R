@@ -21,10 +21,14 @@
 #' @param include A vector of subject IDs to include in the NCA, e.g. `c(1:3,5,15)`
 #' @param exclude A vector of subject IDs to exclude in the NCA, e.g. `c(4,6:14,16:20)`.
 #' When `postPred` is `TRUE`, any subject(s) excluded from the IT2B/NPAG run will be excluded as well.
-#' @param input The number of the input (e.g. drug) to analyze; default 1.
+#' @param input The label of the input (dose route) to analyze, matched by name
+#' against the `input` column of the data (e.g. `1` or `"iv"`; numbers are
+#' matched as labels). Default is `NULL`, which uses the first input label.
 #' @param icen If `postPred` is `TRUE`, use predictions based on median or mean of each
 #' subject's Bayesian posterior parameter distribution.  Default is "median", but could be "mean".
-#' @param outeq The number of the output equation to analyze; default 1
+#' @param outeq The label of the output to analyze, matched by name against the
+#' `outeq` column of the data (e.g. `1` or `"cp"`; numbers are matched as
+#' labels). Default is `NULL`, which uses the first output label.
 #' @param occasion The number of the observation occasion within subjects,
 #' with each occasion delimited by `EVID = 4` in the data file; default 1.
 #' @param block `r lifecycle::badge("deprecated")` Use `occasion` instead.
@@ -73,7 +77,7 @@
 #' @author Michael Neely
 #' @export
 
-make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "median", outeq = 1, occasion = 1,
+make_NCA <- function(x, postPred = FALSE, include, exclude, input = NULL, icen = "median", outeq = NULL, occasion = 1,
                      start = 0, end = Inf, first = NA, last = NA, terminal = 3,
                      block = lifecycle::deprecated()) {
   occasion_supplied <- !missing(occasion)
@@ -95,6 +99,12 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "m
 
   mdata <- PM_upgrade(x$data$standard_data)
   post <- PM_upgrade(x$post$data)
+
+  # inputs and outputs are labels; NULL selects the first label in the data
+  input <- pm_resolve_labels(input, mdata$input[mdata$evid != 0], arg = "input",
+    order = pm_model_inputs_of(x))[1]
+  outeq <- pm_resolve_labels(outeq, mdata$outeq[mdata$evid == 0],
+    order = pm_model_outputs_of(x))[1]
 
   timeFilter <- function(idkeep, thisStartTime, thisEndTime) {
     dataSub <- mdata |> filter(id == idkeep & time >= thisStartTime & time <= thisEndTime)
@@ -230,7 +240,7 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "m
     post2 <- post2[post2$occasion %in% occasion, ]
     post2 <- post2[post2$icen == icen, ]
     # rename pred column to out
-    names(post2)[5] <- "out"
+    post2 <- dplyr::rename(post2, out = pred)
     # add evid and dummy dose
     post2$evid <- 0
     post2$dose <- NA
@@ -343,9 +353,10 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "m
 
     NCA[i, 10] <- max(temp$out) # cmax
     NCA[i, 11] <- temp$tad[which(temp$out == NCA[i, 10])][1] # tmax
-    NCA[i, 2] <- as.numeric(make_AUC(temp, out ~ tad, icen = icen, outeq = outeq, occasion = occasion)[, 2]) # auc
+    # temp is already filtered to the requested output, occasion and icen
+    NCA[i, 2] <- make_AUC(temp, out ~ tad, outeq = outeq)$tau[1] # auc
     temp2 <- data.frame(id = temp$id, tad = temp$tad, out = temp$tad * temp$out)
-    NCA[i, 3] <- as.numeric(make_AUC(temp2, out ~ tad, icen = icen, outeq = outeq, occasion = occasion)[, 2]) # aumc
+    NCA[i, 3] <- make_AUC(temp2, out ~ tad, outeq = outeq)$tau[1] # aumc
 
     if (nrow(temp) >= 5) {
       temp <- tail(temp, terminal)

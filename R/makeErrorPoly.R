@@ -13,10 +13,12 @@
 #' @param obs A vector of observations
 #' @param sd A vector of standard deviations obtained from repeated measurements at each
 #' observation in \code{obs}
-#' @param data A Pmetrics data file.  From this, the maximum and mininimum observations will be retrieved.
+#' @param data A Pmetrics data file or [PM_data] object.  From this, the maximum and mininimum observations will be retrieved.
 #' This is useful to ensure that calculated standard deviations are not negative
 #' at any observation in the dataset.  If not specified, the default is the maximum \emph{obs}.
-#' @param outeq The output equation in \emph{data}.  Default is 1.
+#' @param outeq The output label in \emph{data}, as in the data `outeq` column.
+#' Numbers are matched as labels, e.g. `1` matches `"1"`. Default (`NULL`) is
+#' the first output label.
 #' @param col Color of the data points. Default is red.
 #' @param cex Relative size of the data points.  Default is 3. See \code{\link{par}}.
 #' @param pch Ploting symbol.  Default is \dQuote{+}.  See \code{\link{par}}.
@@ -32,12 +34,15 @@
 #' makeErrorPoly(obs = c(0, 5, 50, 100, 250, 500, 1000), sd = c(1, 0.4, 4.5, 12, 34, 60, 190))
 #' @export
 
-makeErrorPoly <- function(obs, sd, data, outeq = 1, col = "red", cex = 3, pch = "+", lcol = "blue", lwd = 2, ref = T, legend = T, ...) {
+makeErrorPoly <- function(obs, sd, data, outeq = NULL, col = "red", cex = 3, pch = "+", lcol = "blue", lwd = 2, ref = T, legend = T, ...) {
   if (length(obs) < 2 | length(sd) < 2 | length(obs) != length(sd)) stop("Minimum of 2 obs/sd pairs required and vectors must be of equal length.\n")
   if (missing(data)) {
     maxobs <- max(obs)
   } else {
-    maxobs <- max(data$out[data$evid == 0 & data$outeq == outeq], na.rm = T)
+    if (inherits(data, "PM_data")) data <- data$standard_data
+    data_outeq <- pm_label_col(data$outeq)
+    outeq <- pm_resolve_labels(outeq, data_outeq[data$evid == 0])
+    maxobs <- max(data$out[data$evid == 0 & data_outeq %in% outeq], na.rm = T)
   }
 
   arglist <- list(...)

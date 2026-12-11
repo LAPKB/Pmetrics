@@ -78,7 +78,7 @@ testthat::test_that("the retired effect name is reported as a migration", {
 
 testthat::test_that("effect functions are available with a checked signature", {
   two <- model_to_dsl(dose_model("estimate_effect_2(p1, p2, p3, 1, 1)"))
-  testthat::expect_match(two, "out(outeq_1) = estimate_effect_2(p1, p2, p3, 1.0, 1.0)", fixed = TRUE)
+  testthat::expect_match(two, "out(1) = estimate_effect_2(p1, p2, p3, 1.0, 1.0)", fixed = TRUE)
   testthat::expect_true(dsl_is_valid(two))
 
   three <- model_to_dsl(dose_model("estimate_effect_3(p1, p2, p3, 0.1, 0.1, 0.1, 0.1, 1, 1, 1)"))
@@ -312,7 +312,7 @@ testthat::test_that("every rejection is a structured error that names the fix", 
     list("p1[1]", "cannot be used as a value"),
     list("y[1] * 2", "cannot be used as a value"),
     list("dx[1] * 2", "cannot be used as a value"),
-    list("x[i]", "Dynamic")
+    list("x[i + 1]", "Dynamic")
   )
 
   for (cs in cases) {
@@ -337,7 +337,7 @@ testthat::test_that("every rejection is a structured error that names the fix", 
     error = function(e) e
   )
   testthat::expect_true(inherits(err, "rlang_error"))
-  testthat::expect_match(conditionMessage(err), "Only assignments are supported")
+  testthat::expect_match(conditionMessage(err), "Only assignments and if/else are supported")
 })
 
 testthat::test_that("a braced conditional block chooses between scalar values", {

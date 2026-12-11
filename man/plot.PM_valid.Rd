@@ -8,7 +8,7 @@
   x,
   type = "vpc",
   tad = FALSE,
-  outeq = 1,
+  outeq = NULL,
   line = TRUE,
   marker = TRUE,
   legend = FALSE,
@@ -37,7 +37,8 @@ are in the user manual for the \href{https://github.com/ecomets/npde30}{npde pac
 
 \item{tad}{Boolean operator to use time after dose rather than time after start.  Default is \code{FALSE}.}
 
-\item{outeq}{Which output equation to plot. Default is 1.}
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Default (\code{NULL}) is the first output label.}
 
 \item{line}{A list of three elements \verb{$upper}, \verb{$mid}, and \verb{$lower},
 each of which controls characteristics of corresponding quantiles.

@@ -11,7 +11,7 @@
   mult = 1,
   ci = 0.95,
   binSize = 0,
-  outeq = 1,
+  outeq = NULL,
   line = TRUE,
   marker = FALSE,
   obs,
@@ -49,7 +49,9 @@ the same time.  This is useful
 for plotting PMsim objects made during \link{make_valid}. The default is 0, i.e. no binning.
 If an \code{obs} object is provided, it will be binned similarly.}
 
-\item{outeq}{Which output equation to plot. Default is 1.}
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Default is \code{NULL}, which plots the first
+output label in the simulation.}
 
 \item{line}{Controls the appearance of lines. It can be specified in several ways.
 \itemize{

@@ -139,20 +139,10 @@ PM_cycle <- R6::R6Class(
 
 
       if (file.exists(file.path(path, "pred.csv"))) {
-        op_raw <- readr::read_csv(
-          file = file.path(path, "pred.csv"),
-          col_types = list(
-            time = readr::col_double(),
-            outeq = readr::col_integer(),
-            block = readr::col_integer(),
-            obs = readr::col_double(),
-            cens = readr::col_character(),
-            pop_mean = readr::col_double(),
-            pop_median = readr::col_double(),
-            post_mean = readr::col_double(),
-            post_median = readr::col_double()
-          ), show_col_types = FALSE
-        ) |> filter(!is.na(obs))
+        op_raw <- pm_read_pred_csv(file.path(path, "pred.csv")) # in PM_op.R
+        # Legacy results named gamma/lambda columns by 0-based output slot.
+        legacy <- isTRUE(attr(op_raw, "legacy"))
+        op_raw <- op_raw |> filter(!is.na(obs))
       } else if (inherits(data, "PM_cycle")) { # file not there, and already PM_op
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_cycle_data", "list")
@@ -168,6 +158,9 @@ PM_cycle <- R6::R6Class(
 
       if (file.exists(file.path(path, "settings.json"))) {
         config <- jsonlite::fromJSON(file.path(path, "settings.json"))
+        # Read error models unsimplified, so a legacy slot-indexed array stays an
+        # unnamed list rather than being collapsed into a data frame.
+        error_models <- jsonlite::read_json(file.path(path, "settings.json"))$errormodels$models
       } else if (inherits(data, "PM_cycle") & !is.null(data$data)) { # file not there, and already PM_op
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_cycle_data", "list")
@@ -196,12 +189,26 @@ PM_cycle <- R6::R6Class(
       }
 
 
+      # Parameter statistics are `<parameter>.mean/.median/.sd`, picked by the
+      # declared parameter names, so a parameter called `gamlam` is kept and
+      # its columns are not mistaken for gamma/lambda.
+      param_names <- config$parameters$parameters$name
+      stat_cols <- intersect(
+        paste0(rep(param_names, each = 3), c(".mean", ".median", ".sd")),
+        names(raw)
+      )
       cycle_data <- raw |>
-        pivot_longer(cols = ends_with(c("mean", "median", "sd"))) |>
+        pivot_longer(cols = dplyr::all_of(stat_cols)) |>
         separate_wider_delim(name, delim = ".", names = c("parameter", "statistic"))
 
       num_params <- nrow((config$parameters$parameters))
 
+      # For a posterior-only (POSTPROB) run, PMcore writes the log-likelihood
+      # in the cycle-0 `neg2ll` column, not -2 times it, so it is put on the
+      # same scale as the cycles of a normal run before AIC and BIC.
+      if (nrow(raw) > 0 && all(raw$cycle == 0)) {
+        raw$neg2ll <- -2 * raw$neg2ll
+      }
       aic <- 2 * num_params + raw$neg2ll
       names(aic) <- raw$cycle
       bic <- num_params * log(length(unique(op_raw$id))) + raw$neg2ll
@@ -234,42 +241,53 @@ PM_cycle <- R6::R6Class(
           x / dplyr::first(x)
         }))
 
-      observed_outeq <- sort(unique(normalize_engine_index(op_raw$outeq)))
-      n_out <- max(observed_outeq, na.rm = TRUE)
-      n_cyc <- max(cycle_data$cycle)
+      observed_outeq <- unique(op_raw$outeq)
 
       # gamlam
-      model_types <- decode_error_model_rows(config$errormodels$models, op_raw$outeq) |>
+      model_types <- decode_error_model_rows(error_models, op_raw$outeq) |>
         dplyr::filter(.data$outeq %in% observed_outeq) |>
         dplyr::select(outeq, type)
 
-      gamlam <- raw |> select(starts_with("gamlam"))
-      if (ncol(gamlam) == 0) {
+      gamlam_cols <- setdiff(grep("^gamlam(\\.|$)", names(raw), value = TRUE), stat_cols)
+      if (length(gamlam_cols) == 0) {
         gamlam <- tibble::tibble(
           cycle = numeric(),
           value = numeric(),
-          outeq = numeric(),
+          outeq = character(),
           type = character()
         )
       } else {
-        if (ncol(gamlam) == 1 && n_out > 1) {
-          gamlam <- cbind(gamlam, replicate((n_out - 1), gamlam[, 1]))
+        # Columns are `gamlam.<output label>`, written in key order rather than
+        # model order, so they are matched to outputs by name, never by position.
+        gamlam <- raw |>
+          select(cycle, all_of(gamlam_cols)) |>
+          pivot_longer(cols = -cycle, names_to = "outeq", values_to = "value")
+        if (identical(gamlam_cols, "gamlam")) {
+          # Oldest results: a single value shared by all outputs.
+          gamlam <- gamlam |>
+            select(-outeq) |>
+            tidyr::crossing(outeq = model_types$outeq)
+        } else {
+          gamlam <- gamlam |>
+            mutate(outeq = sub("^gamlam\\.", "", outeq))
+          if (legacy) {
+            # Before PMcore 0.30, gamlam.<k> named the 0-based output slot.
+            gamlam$outeq <- pm_label_col(suppressWarnings(as.numeric(gamlam$outeq)) + 1)
+          }
         }
         gamlam <- gamlam |>
-          pivot_longer(
-            cols = everything(),
-            values_to = "value", names_to = c("type", "outeq"),
-            names_sep = "\\."
-          ) |>
-          mutate(cycle = rep(1:n_cyc, each = n_out)) |>
-          select(cycle, value, outeq) |>
-          arrange(cycle, outeq) |>
-          mutate(outeq = normalize_engine_index(as.numeric(outeq))) |>
-          dplyr::right_join(model_types, by = "outeq")
+          dplyr::inner_join(model_types, by = "outeq") |>
+          arrange(cycle, match(outeq, pm_sort_labels(outeq))) |>
+          select(cycle, value, outeq, type)
       }
 
 
       status <- tail(cycle_data$status, 1)
+      # PMcore 0.30 writes a cycle-0 row for a posterior-only (POSTPROB) run.
+      # It has a likelihood but no cycles, so it is reported as a posterior.
+      if (nrow(raw) > 0 && all(raw$cycle == 0)) {
+        status <- "Posterior"
+      }
 
       res <- list(
         names = config$parameters$parameters$name,
@@ -559,9 +577,9 @@ plot.PM_cycle <- function(
         names_sep = "\\.",
         values_drop_na = FALSE
       ) |>
-      dplyr::mutate(outeq = normalize_engine_index(as.numeric(outeq))) |>
+      dplyr::mutate(outeq = pm_legacy_outeq(outeq)) |>
       dplyr::select(cycle, value, outeq, type) |>
-      dplyr::arrange(cycle, outeq)
+      dplyr::arrange(cycle, match(outeq, pm_sort_labels(outeq)))
   }
 
   # Use the reconstructed gamlam for plotting when needed; otherwise use
@@ -570,7 +588,7 @@ plot.PM_cycle <- function(
   p3 <- gamlam_plot |>
     mutate(
       type = ifelse(type == "Additive", "Lambda", "Gamma"),
-      outeq = as.factor(outeq),
+      outeq = factor(outeq, levels = pm_sort_labels(outeq)),
       # Create list-column for customdata with multiple values per point
       text = paste0("Outeq ", outeq, "<br>", type)
     ) |>
@@ -746,13 +764,19 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
   }
 
   if (object$status == "Posterior") {
+    # A posterior run has no cycles; its objective row (if any) still gives
+    # the likelihood of the data under the prior.
+    obj <- object$objective
+    pick <- function(col) {
+      if (is.data.frame(obj) && col %in% names(obj) && nrow(obj) > 0) round(obj[[col]][1], digits) else NA
+    }
     ret <- list(
       cycle = 0,
       max_cycle = 0,
       status = "Posterior",
-      ll = NA,
-      aic = NA,
-      bic = NA,
+      ll = pick("neg2ll"),
+      aic = pick("aic"),
+      bic = pick("bic"),
       gamlam = NA,
       mean = NA,
       sd = NA,
@@ -771,17 +795,26 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
     cli::cli_abort(c("x" = "Cycle number exceeds maximum cycle number."))
   }
 
+  if (!cyc %in% object$objective$cycle) {
+    cli::cli_abort(c("x" = "There is no cycle {cyc}.", "i" = "Cycles: {.val {object$objective$cycle}}."))
+  }
+  # Rows are picked by cycle number, not position: cycle numbering need not
+  # start at 1.
+  obj_row <- match(cyc, object$objective$cycle)
+  stat_row <- function(tbl) {
+    round(tbl[match(cyc, tbl$cycle), , drop = FALSE], digits)
+  }
   ret <- list(
     cycle = cyc,
     max_cycle = max(object$objective$cycle),
     status = object$status,
-    ll = round(object$objective$neg2ll[cyc], digits),
-    aic = round(object$objective$aic[cyc], digits),
-    bic = round(object$objective$bic[cyc], digits),
+    ll = round(object$objective$neg2ll[obj_row], digits),
+    aic = round(object$objective$aic[obj_row], digits),
+    bic = round(object$objective$bic[obj_row], digits),
     gamlam = object$gamlam |> filter(cycle == cyc) |> mutate(value = round(value, digits)),
-    mean = round(object$mean[cyc, ], digits),
-    sd = round(object$sd[cyc, ], digits),
-    median = round(object$median[cyc, ], digits)
+    mean = stat_row(object$mean),
+    sd = stat_row(object$sd),
+    median = stat_row(object$median)
   )
   class(ret) <- c("summary.PM_cycle", "list")
   return(ret)
@@ -818,6 +851,11 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
 print.summary.PM_cycle <- function(x, ...) {
   if (x$status == "Posterior") {
     cli::cli_inform(c("i" = "Posterior run, no cycles."))
+    if (!is.na(x$ll)) {
+      cli::cli_text("-2 x log-likelihood: {x$ll}")
+      cli::cli_text("AIC: {x$aic}")
+      cli::cli_text("BIC: {x$bic}")
+    }
     return(invisible(NULL))
   }
 
@@ -828,8 +866,8 @@ print.summary.PM_cycle <- function(x, ...) {
 
   cli::cli_text("Cycle number: {.blue {x$cycle}} of {.blue {x$max_cycle}}")
   cli::cli_text("Status: {.blue {x$status}}")
-  cli::cli_text("Log-likelihood: {.blue {x$ll}}")
-  cli::cli_text("AIC:: {.blue {x$aic}}")
+  cli::cli_text("-2 x log-likelihood: {.blue {x$ll}}")
+  cli::cli_text("AIC: {.blue {x$aic}}")
   cli::cli_text("BIC: {.blue {x$bic}}")
 
   for (i in seq_len(nrow(x$gamlam))) {

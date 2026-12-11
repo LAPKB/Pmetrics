@@ -43,8 +43,9 @@ fn simulate_one(
         .ok_or_else(|| anyhow::anyhow!("Data set contains no subjects"))?;
 
     let solver = solver.into_option();
-    let model = executor::compile_dsl(model_source, solver.as_deref())?;
-    let rows = executor::simulate_model(&model, first_subject, spp, 0)?;
+    let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
+    let state_names = executor::state_slot_names(&model);
+    let rows = executor::simulate_model(&model, first_subject, spp, 0, &state_names)?;
 
     rows.into_dataframe()
         .map_err(|e| anyhow::anyhow!("Failed to build data frame: {}", e))
@@ -70,7 +71,8 @@ fn simulate_all(
     let data = read_data(data_path)?;
     let subjects = data.subjects();
     let solver = solver.into_option();
-    let model = executor::compile_dsl(model_source, solver.as_deref())?;
+    let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
+    let state_names = executor::state_slot_names(&model);
 
     let rows: Vec<_> = theta
         .par_iter()
@@ -78,7 +80,7 @@ fn simulate_all(
         .map(|(i, spp)| {
             subjects
                 .par_iter()
-                .map(|subject| executor::simulate_model(&model, subject, spp, i))
+                .map(|subject| executor::simulate_model(&model, subject, spp, i, &state_names))
                 .collect::<Result<Vec<_>>>()
                 .map(|v| v.into_iter().flatten().collect::<Vec<_>>())
         })
@@ -205,6 +207,7 @@ fn model_metadata(model_source: &str, solver: Nullable<String>) -> Result<List> 
         covariates = covariate_names,
         covariate_interpolation = covariate_interpolation,
         states = state_names,
+        state_slots = executor::state_slot_names(&model),
         routes = route_names,
         route_kinds = route_kinds,
         outputs = output_names,

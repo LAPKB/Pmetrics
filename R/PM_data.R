@@ -276,6 +276,9 @@ PM_data <- R6::R6Class("PM_data",
         }
         if (!"time" %in% arg_names) {
           to_add <- to_add |> dplyr::slice(rep(1, each = nrow(self$data)))
+          for (nm in intersect(c("input", "outeq"), names(to_add))) {
+            to_add[[nm]] <- pm_label_col(to_add[[nm]])
+          }
           self$data[arg_names] <- to_add
           if (validate) {
             self$data <- self$data |> dplyr::select(where(~ !all(is.na(.x)))) # clean up
@@ -292,9 +295,18 @@ PM_data <- R6::R6Class("PM_data",
       }
       # addl will be expanded in validate
 
-      # Ensure input is set to 1 for all dose events (EVID=1)
+      # Ensure input is set to label "1" for all dose events (EVID=1)
       if (!"input" %in% names(to_add) && "dose" %in% names(to_add)) {
-        to_add$input <- ifelse(!is.na(to_add$dose), 1, NA)
+        to_add$input <- ifelse(!is.na(to_add$dose), "1", NA_character_)
+      }
+      # INPUT and OUTEQ are character labels on both sides, so rows bind cleanly
+      for (nm in intersect(c("input", "outeq"), names(to_add))) {
+        to_add[[nm]] <- pm_label_col(to_add[[nm]])
+      }
+      if (!is.null(self$data)) {
+        for (nm in intersect(c("input", "outeq"), names(self$data))) {
+          self$data[[nm]] <- pm_label_col(self$data[[nm]])
+        }
       }
       new_data <- dplyr::bind_rows(self$data, to_add) |> dplyr::arrange(id, time)
 
@@ -364,14 +376,18 @@ PM_data <- R6::R6Class("PM_data",
       }
 
       if (!"input" %in% dataNames) {
-        dataObj$input <- ifelse(is.na(dataObj$dose), NA, 1)
-        msg <- c(msg, "All doses assumed to be INPUT = 1.\n")
+        dataObj$input <- ifelse(is.na(dataObj$dose), NA_character_, "1")
+        msg <- c(msg, "All doses assumed to be INPUT = \"1\".\n")
       }
 
       if (!"outeq" %in% dataNames) {
-        dataObj$outeq <- ifelse(is.na(dataObj$out), NA, 1)
-        msg <- c(msg, "All observations assumed to be OUTEQ = 1.\n")
+        dataObj$outeq <- ifelse(is.na(dataObj$out), NA_character_, "1")
+        msg <- c(msg, "All observations assumed to be OUTEQ = \"1\".\n")
       }
+
+      # INPUT and OUTEQ are labels matched by exact name, so always character
+      dataObj$input <- pm_label_col(dataObj$input)
+      dataObj$outeq <- pm_label_col(dataObj$outeq)
 
       if (!"cens" %in% dataNames) {
         dataObj$cens <- ifelse(is.na(dataObj$out), NA, "none")
@@ -521,9 +537,24 @@ PMreadMatrix <- function(
   headers <- headers[headers != ""]
   skip <- ifelse(grepl("POPDATA .*", headers[1]), 1, 0) # 0 if current, 1 if legacy
 
+  # INPUT and OUTEQ are labels matched by exact name ("01" is not "1"), so
+  # read them as character rather than letting readr guess a numeric type.
+  col_headers <- scan(file,
+    what = "character", quiet = TRUE, nlines = 1, skip = skip,
+    sep = sep, strip.white = TRUE
+  )
+  label_cols <- col_headers[tolower(col_headers) %in% c("input", "outeq")]
+  col_types <- do.call(
+    readr::cols,
+    c(
+      stats::setNames(rep(list(readr::col_character()), length(label_cols)), label_cols),
+      list(.default = readr::col_guess())
+    )
+  )
+
   args1 <- list(
     file = file, delim = sep, col_names = TRUE, na = c(".", "NA", ""),
-    locale = readr::locale(decimal_mark = dec),
+    locale = readr::locale(decimal_mark = dec), col_types = col_types,
     skip = skip, show_col_types = FALSE, progress = FALSE, num_threads = 1
   )
   args2 <- list(...)
@@ -546,6 +577,9 @@ PMreadMatrix <- function(
   }
 
   names(data) <- tolower(names(data))
+  for (nm in intersect(c("input", "outeq"), names(data))) {
+    data[[nm]] <- pm_label_col(data[[nm]])
+  }
 
   if (!quiet) {
     cat(paste("The file", sQuote(file), "contains these columns:\n", sep = " "))
@@ -763,7 +797,10 @@ PMmatrixRelTime <- function(
 #'  * All times within a subject ID must be monotonically increasing.
 #'  * All subject IDs must be contiguous.
 #'  * All rows must have EVID and TIME values.
-#'  * All columns must be numeric except ID which may be alpha-numeric.
+#'  * All columns must be numeric except ID, CENS, INPUT and OUTEQ. ID may be alpha-numeric.
+#'  * INPUT and OUTEQ are labels matched by exact name (never by position) to the
+#'  inputs and outputs declared in the model. Numeric labels are plain names, so
+#'  OUTEQ 1 matches output `"1"`, but `"01"` does not.
 #'  * All subjects must have at least one observation, which could be missing, i.e. -99.
 #'  * Cells which are not needed (e.g. dose on an observation event, EVID=0), should contain ".".
 #'
@@ -792,7 +829,7 @@ PMmatrixRelTime <- function(
 #'  * Rows missing a TIME value are flagged for the user to fix manually.
 #'  * Cells with malformed NA values are attempted to be fixed.
 #'  * Columns that are non-numeric which must be numeric are flagged for the user to fix manually.
-#'  These are all columns except ID.
+#'  These are all columns except ID, CENS, INPUT and OUTEQ.
 #'  Covariate columns are fixed separately (see above).
 #'  * Dose events with censoring will be set to uncensored, with a warning to the user.
 #'
@@ -1151,8 +1188,14 @@ errcheck <- function(data2, quiet, source) {
     attr(err, "error") <- -1
   }
 
-  # check for columns with malformed NA values
-  mal_NA <- purrr::map(as.list(data2), ~ stringr::str_count(.x, "(?<!\\d)\\s*\\.+\\s*")) |>
+  # check for columns with malformed NA values; INPUT and OUTEQ are labels,
+  # which may legitimately contain a dot (e.g. "cp.free")
+  mal_NA <- purrr::imap(as.list(data2), \(x, nm) {
+    if (nm %in% c("input", "outeq")) {
+      return(integer(0))
+    }
+    stringr::str_count(x, "(?<!\\d)\\s*\\.+\\s*")
+  }) |>
     map(~ which(.x == 1)) |>
     purrr::map_vec(~ length(.x) > 0) |>
     which()
@@ -1240,7 +1283,9 @@ errfix <- function(data2, err, quiet) {
     T0$evid <- 1
     T0$dose <- 0
     T0$dur <- 0
-    T0$input <- 1
+    # INPUT is a label; use the first dose input label in the data
+    first_input <- data2$input[which(data2$evid != 0 & !is.na(data2$input))[1]]
+    T0$input <- if (is.na(first_input)) "1" else as.character(first_input)
     T0$addl <- NA
     T0$ii <- NA
     data2 <- rbind(data2, T0)
@@ -1291,9 +1336,10 @@ errfix <- function(data2, err, quiet) {
   # Fix malformed NA
   if (length(grep("FAIL", err$mal_NA$msg)) > 0) {
     # convert to "." then NA
+    # INPUT and OUTEQ labels may contain a dot, so leave them alone
     data2 <- data2 |>
-      mutate(across(everything(), ~ str_replace_all(.x, "(?<!\\d)\\s*\\.+\\s*", "."))) |>
-      mutate(across(everything(), ~ dplyr::na_if(.x, ".")))
+      mutate(across(!dplyr::any_of(c("input", "outeq")), ~ str_replace_all(.x, "(?<!\\d)\\s*\\.+\\s*", "."))) |>
+      mutate(across(!dplyr::any_of(c("input", "outeq")), ~ dplyr::na_if(.x, ".")))
     report <- c(report, paste("Malformed NAs corrected."))
   }
 
@@ -1640,10 +1686,14 @@ createInstructions <- function(wb) {
 #' Example: `c("Male", "Female")` if `group = "gender"` and "gender" is a covariate
 #' in the data.
 #' @param mult `r template("mult")`
-#' @param outeq `r template("outeq")` Default is 1, but can be multiple if present in the data, e.g. `1:2` or `c(1, 3)`.
+#' @param outeq `r template("outeq")` Output labels to plot, matched by exact name
+#' to the OUTEQ column, e.g. `c("1", "2")` or `c("cp", "ce")`. Numbers are accepted
+#' and treated as labels, so `1` selects output `"1"`. Default (`NULL`) is the first
+#' output label in the data (numeric labels in numeric order, then the others alphabetically).
 #' In the case of multiple outputs, `group_colors` will be used to color the lines and markers.
 #' @param out_names Character vector of names to label the outputs if `legend = TRUE`. These can be combined with `group_names`.
-#' The number must match the number of outputs in `outeq`. If missing, the default is "Output 1", "Output 2", etc.
+#' Give one name per label in `outeq`, in the same order, or a vector named by output label.
+#' If missing, the default is "Output <label>", e.g. "Output 1", "Output cp".
 #' @param occasion `r template("occasion")` Default is 1, but can be multiple if present in the data, as for `outeq`.
 #' @param block `r lifecycle::badge("deprecated")` Use `occasion` instead.
 #' @param tad `r template("tad")`
@@ -1699,7 +1749,7 @@ plot.PM_data <- function(
   group = NULL,
   group_names = NULL,
   mult = 1,
-  outeq = 1,
+  outeq = NULL,
   out_names = NULL,
   occasion = 1,
   tad = FALSE,
@@ -1865,6 +1915,10 @@ plot.PM_data <- function(
   # Assign observation occasions, delimited by EVID = 4 events.
   dat$standard_data <- makePMdataOccasion(dat$standard_data)
 
+  # OUTEQ values are labels; NULL selects the first output label in the data
+  dat$standard_data$outeq <- pm_label_col(dat$standard_data$outeq)
+  outeq <- pm_resolve_labels(outeq, dat$standard_data$outeq[dat$standard_data$evid == 0])
+
   # time after dose
   if (tad) {
     dat$standard_data$time <- calcTAD(dat$standard_data)
@@ -1908,12 +1962,10 @@ plot.PM_data <- function(
 
   # ---- outeq group (drives SHAPE) -----------------------------------------
   if (length(outeq) > 1) {
-    if (is.null(out_names)) {
-      out_names <- paste0("Output ", 1:max(outeq))
-    } else if (length(out_names) < max(outeq)) {
-      cli::cli_abort(c("x" = "The number of names in {.var out_names} must be at least as long as the maximum number of outputs in {.var outeq}."))
-    }
-    presub$outeq_group <- out_names[presub$outeq]
+    # Same rules as the population and posterior plots: a named vector must
+    # name every selected output; an unnamed one is matched by position.
+    out_names <- unname(pm_output_group_names(outeq, out_names))
+    presub$outeq_group <- out_names[match(presub$outeq, outeq)]
   } else {
     presub$outeq_group <- ""
   }
@@ -2011,6 +2063,7 @@ plot.PM_data <- function(
     # filter and group by id
     if (!is.null(pred[[1]])) { # if pred not reset to null b/c of invalid pred[[1]]
       predsub <- pred[[1]] |>
+        mutate(outeq = pm_label_col(outeq)) |>
         filter(.data$outeq %in% .env$outeq, .data$occasion %in% .env$occasion, .data$icen == .env$icen) |>
         mutate(cens = "none") |> # always none for predictions
         includeExclude(include, exclude) |>
@@ -2332,17 +2385,20 @@ plot.PM_data_data <- function(x, ...) {
 #' @param ... Additional arguments to `FUN`, e.g. `na.rm = TRUE`
 #' @return A list of class *summary.PM_data* with the following items:
 #' * **nsub** Number of subjects
-#' * **ndrug** Number of drug inputs
-#' * **numeqt** Number of outputs
-#' * **nobsXouteq** Number of observations by outeq
-#' * **missObsXouteq** Number of missing observations by outeq
-#' * **loqObsXouteq** Number of observations coded as below the limit of quantification by outeq
+#' * **ndrug** Number of distinct drug input labels
+#' * **numeqt** Number of distinct output labels
+#' * **input_labels** The input labels, in display order
+#' * **outeq_labels** The output labels, in display order
+#' * **nobsXouteq** Number of observations by output label
+#' * **missObsXouteq** Number of missing observations by output label
+#' * **bloqObsXouteq** Number of observations censored as below the lower limit of quantification by output label
+#' * **aloqObsXouteq** Number of observations censored as above the upper limit of quantification by output label
 #' * **ncov** Number of covariates
 #' * **covnames** Covariate names
-#' * **ndoseXid** Number of doses per input per subject
-#' * **nobsXid** Number of observations per outeq per subject
-#' * **doseXid** Doses per input per subject
-#' * **obsXid** Observations per outeq per subject
+#' * **ndoseXid** Number of doses per input per subject (columns named by input label)
+#' * **nobsXid** Number of observations per output per subject (columns named by output label)
+#' * **doseXid** Doses per input per subject (columns named by input label)
+#' * **obsXid** Observations per output per subject (columns named by output label)
 #' * **formula** Results of including [formula]
 #' @author Michael Neely
 #' @seealso [aggregate]
@@ -2365,25 +2421,36 @@ summary.PM_data <- function(object, formula, FUN, include, exclude, ...) {
   results <- list()
   idOrder <- rank(unique(object$id))
 
+  # INPUT and OUTEQ are labels, so count and group them by name, never by position
+  object$input <- pm_label_col(object$input)
+  object$outeq <- pm_label_col(object$outeq)
+  input_labels <- pm_sort_labels(object$input[object$evid != 0])
+  outeq_labels <- pm_sort_labels(object$outeq[object$evid == 0])
+  input_fac <- factor(object$input, levels = input_labels)
+  outeq_fac <- factor(object$outeq, levels = outeq_labels)
+
   results$nsub <- length(unique(object$id))
-  results$ndrug <- max(object$input, na.rm = T)
-  results$numeqt <- max(object$outeq, na.rm = T)
-  results$nobsXouteq <- tapply(object$evid, object$outeq, function(x) length(x == 0))
-  results$missObsXouteq <- by(object, object$outeq, function(x) length(x$out[x$evid == 0 & x$out == -99]))
+  results$input_labels <- input_labels
+  results$outeq_labels <- outeq_labels
+  results$ndrug <- length(input_labels)
+  results$numeqt <- length(outeq_labels)
+  per_outeq <- function(f) stats::setNames(purrr::map_int(outeq_labels, f), outeq_labels)
+  results$nobsXouteq <- per_outeq(\(lab) sum(object$outeq == lab, na.rm = TRUE))
+  results$missObsXouteq <- per_outeq(\(lab) sum(object$outeq == lab & object$evid == 0 & object$out == -99, na.rm = TRUE))
 
   # censored
 
-  results$bloqObsXouteq <- purrr::map_int(1:max(object$outeq, na.rm = TRUE), \(x) sum(object$cens[object$outeq == x] == "1", object$cens[object$outeq == x] == "bloq", na.rm = TRUE))
-  results$aloqObsXouteq <- purrr::map_int(1:max(object$outeq, na.rm = TRUE), \(x) sum(object$cens[object$outeq == x] == "-1", object$cens[object$outeq == x] == "aloq", na.rm = TRUE))
+  results$bloqObsXouteq <- per_outeq(\(lab) sum(object$cens[object$outeq %in% lab] %in% c("1", "bloq")))
+  results$aloqObsXouteq <- per_outeq(\(lab) sum(object$cens[object$outeq %in% lab] %in% c("-1", "aloq")))
 
   covinfo <- getCov(object)
   ncov <- covinfo$ncov
   results$ncov <- ncov
   results$covnames <- covinfo$covnames
-  results$ndoseXid <- as.matrix(tapply(object$evid, list(object$id, object$input), function(x) length(x != 0))[idOrder, ])
-  results$nobsXid <- as.matrix(tapply(object$evid, list(object$id, object$outeq), function(x) length(x == 0))[idOrder, ])
-  results$doseXid <- as.matrix(tapply(object$dose, list(object$id, object$input), function(x) x[!is.na(x)])[idOrder, ])
-  results$obsXid <- as.matrix(tapply(object$out, list(object$id, object$outeq), function(x) x[!is.na(x)])[idOrder, ])
+  results$ndoseXid <- as.matrix(tapply(object$evid, list(object$id, input_fac), function(x) length(x != 0))[idOrder, , drop = FALSE])
+  results$nobsXid <- as.matrix(tapply(object$evid, list(object$id, outeq_fac), function(x) length(x == 0))[idOrder, , drop = FALSE])
+  results$doseXid <- as.matrix(tapply(object$dose, list(object$id, input_fac), function(x) x[!is.na(x)])[idOrder, , drop = FALSE])
+  results$obsXid <- as.matrix(tapply(object$out, list(object$id, outeq_fac), function(x) x[!is.na(x)])[idOrder, , drop = FALSE])
   if (ncov > 0) {
     # get each subject's covariate values
     results$cov <- lapply(1:ncov, function(y) {
@@ -2430,6 +2497,8 @@ print.summary.PM_data <- function(x, ...) {
   #   nsub
   #   ndrug
   #   numeqt
+  #   input_labels
+  #   outeq_labels
   #   nobsXouteq
   #   missObsXouteq
   #   bloqObsXouteq
@@ -2448,13 +2517,13 @@ print.summary.PM_data <- function(x, ...) {
   cli::cli_h1("Data Summary")
 
   cli::cli_text("Number of subjects: {.blue {x$nsub}}")
-  cli::cli_text("Number of inputs: {.blue {x$ndrug}}")
-  cli::cli_text("Number of outputs: {.blue {x$numeqt}}")
+  cli::cli_text("Number of inputs: {.blue {x$ndrug}} ({.val {x$input_labels}})")
+  cli::cli_text("Number of outputs: {.blue {x$numeqt}} ({.val {x$outeq_labels}})")
   if (x$ncov > 0) {
     cli::cli_text(" Covariates: {.blue {x$covnames}}")
   }
   cli::cli_h2("Inputs: Mean (SD), Min to Max")
-  for (i in 1:x$ndrug) {
+  for (i in x$input_labels) {
     if (x$ndrug > 1) {
       cli::cli_h3("Input {i}")
     }
@@ -2462,7 +2531,7 @@ print.summary.PM_data <- function(x, ...) {
     cli::cli_text("Dose amount per subject: {.blue {sprintf('%.3f', mean(unlist(x$doseXid[, i]), na.rm = T))}} ({.blue {sprintf('%.3f', sd(unlist(x$doseXid[, i]), na.rm = T))}}), {.blue {sprintf('%.3f', min(unlist(x$doseXid[, i]), na.rm = T))}} to {.blue {sprintf('%.3f', max(unlist(x$doseXid[, i]), na.rm = T))}} ")
   }
   cli::cli_h2("Outputs: Mean (SD), Min to Max")
-  for (i in 1:x$numeqt) {
+  for (i in x$outeq_labels) {
     if (x$numeqt > 1) {
       cli::cli_h3("Output {i}")
     }
@@ -2569,6 +2638,19 @@ PMwriteMatrix <- function(
   ) / 100
   if (versionNum < 11.12) {
     if (tolower(names(data)[6]) == "addl") data <- data[, c(-6, -7)]
+  }
+  # INPUT and OUTEQ labels are written unquoted, so they must not contain the
+  # column separator or be read back as missing
+  sep <- getPMoptions("sep")
+  for (nm in intersect(c("input", "outeq"), tolower(names(data)))) {
+    labs <- pm_label_col(data[[which(tolower(names(data)) == nm)[1]]])
+    bad <- unique(labs[!is.na(labs) & (grepl(sep, labs, fixed = TRUE) | labs == "NA")])
+    if (length(bad) > 0) {
+      cli::cli_abort(c(
+        "x" = "{toupper(nm)} label{?s} {.val {bad}} cannot be written to a {.val {sep}}-delimited file.",
+        "i" = "Labels must not contain the column separator or be {.val NA}."
+      ))
+    }
   }
   OS <- getOS()
   eol <- c("\r\n", "\n", "\r\n")[OS]

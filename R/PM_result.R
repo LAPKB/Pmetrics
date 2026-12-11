@@ -74,7 +74,7 @@ PM_result <- R6::R6Class(
               cli::cli_abort(c("x" = "The object was saved in an older format. Please re-run the analysis."))
             } else {
               if (x == "model") {
-                args <- list(x = out[[x]], compile = FALSE)
+                args <- list(x = out[[x]], compile = FALSE, quiet = TRUE)
               } else {
                 args <- list(out[[x]], path = path, quiet = TRUE)
               }
@@ -405,75 +405,4 @@ PM_load <- function(run, path = ".", file = "PMout.Rdata") {
   } else {
     cli::cli_abort(c("x" = "No Pmetrics output file found in {.path {path}}."))
   }
-}
-
-
-# internal update function
-update <- function(res, found) {
-  return(invisible(NULL)) # remove when cycle.csv updated
-  msg <- NULL
-  # CYCLE
-  if (!is.null(res$cycle)) {
-    dat <- res$cycle
-    if (
-      !tibble::is_tibble(dat$gamlam) # version prior to 2.2, add next update via or join
-    ) {
-      # start conversion
-      n_cyc <- nrow(dat$mean)
-      n_out <- max(res$op$outeq)
-      dat$gamlam <- dat$gamlam |> select(starts_with("add") | starts_with("prop"))
-      if (ncol(gamlam) == 1 & n_out > 1) {
-        gamlam <- cbind(gamlam, replicate((n_out - 1), gamlam[, 1]))
-      }
-      gamlam <- gamlam |>
-        pivot_longer(
-          cols = everything(),
-          values_to = "value", names_to = c("type", "outeq"),
-          names_sep = "\\."
-        ) |>
-        mutate(cycle = rep(1:n_cyc, each = n_out)) |>
-        select(cycle, value, outeq, type) |>
-        arrange(cycle, outeq)
-      if (is.matrix(dat$mean)) { # old fortran format, but not rust format
-        dat$mean <- tibble::tibble(cycle = 1:n_cyc) |>
-          dplyr::bind_cols(tidyr::as_tibble(dat$mean))
-        dat$median <- tibble::tibble(cycle = 1:n_cyc) |>
-          dplyr::bind_cols(tidyr::as_tibble(dat$median))
-        dat$sd <- tibble::tibble(cycle = 1:n_cyc) |>
-          dplyr::bind_cols(tidyr::as_tibble(dat$sd))
-      }
-      msg <- c(msg, "cycle")
-      res$cycle <- dat
-    }
-  }
-
-  ####### DONE PROCESSING, INFORM #########
-  if (!is.null(msg)) {
-    cat(
-      crayon::blue("NOTE: "),
-      "The",
-      crayon::green(dplyr::case_when(
-        length(msg) == 1 ~ msg,
-        length(msg) == 2 ~ paste(msg, collapse = " and "),
-        length(msg) > 2 ~ paste(msg, collapse = ", ")
-      )[1]),
-      ifelse(length(msg) > 1, "fields", "field"),
-      "in your PM_result object",
-      ifelse(length(msg) > 1, "have", "has"),
-      "been updated",
-      "to the most current format.",
-      "\n\n",
-      crayon::blue("1"), "Save the updates\n",
-      crayon::blue("2"), "Do not save updates\n "
-    )
-    flush.console()
-    ans <- readline(" ")
-    if (ans == 1) {
-      temp <- PM_result$new(res)
-      temp$save(file = found)
-      cat("Results saved\n")
-    }
-  }
-
-  return(res)
 }

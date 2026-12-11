@@ -1,3 +1,5 @@
 **/
 !tools/
 !tools/**
+!fixtures/
+!fixtures/**

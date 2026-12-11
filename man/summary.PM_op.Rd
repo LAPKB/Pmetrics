@@ -9,7 +9,7 @@
   digits = max(3, getOption("digits") - 3),
   pred.type = "post",
   icen = "median",
-  outeq = 1,
+  outeq = NULL,
   ...
 )
 }
@@ -23,7 +23,8 @@
 \item{icen}{Can be either "median" for the predictions based on medians of \code{pred.type} parameter value
 distributions, or "mean".  Default is "median".}
 
-\item{outeq}{Output equation number.  Default is 1.}
+\item{outeq}{Output equation label (e.g. \code{1} or \code{"cp"}), matched exactly by
+name. Default (\code{NULL}) is the first output label.}
 
 \item{...}{Not used.}
 }

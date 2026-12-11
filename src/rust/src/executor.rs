@@ -3,6 +3,7 @@ use crate::simulation::SimulationRow;
 
 use extendr_api::List;
 use pmcore::prelude::pharmsol::dsl::{compile_module_source_to_runtime, CompiledRuntimeModel};
+use pmcore::prelude::pharmsol::Cache;
 use pmcore::prelude::{simulator::Prediction, *};
 
 use std::path::PathBuf;
@@ -42,6 +43,22 @@ pub(crate) fn compile_dsl(source: &str, solver: Option<&str>) -> Result<Compiled
     }
 }
 
+/// Compile a model for simulation. Every (subject, support point) pair is
+/// simulated once, so the prediction cache would only hold entries that are
+/// never reused.
+pub(crate) fn compile_dsl_uncached(
+    source: &str,
+    solver: Option<&str>,
+) -> Result<CompiledRuntimeModel> {
+    Ok(match compile_dsl(source, solver)? {
+        CompiledRuntimeModel::Ode(model) => CompiledRuntimeModel::Ode(model.disable_cache()),
+        CompiledRuntimeModel::Analytical(model) => {
+            CompiledRuntimeModel::Analytical(model.disable_cache())
+        }
+        model => model,
+    })
+}
+
 /// The ordered list of parameter names declared by the model.
 fn param_names(model: &CompiledRuntimeModel) -> Vec<String> {
     model
@@ -68,6 +85,7 @@ pub(crate) fn simulate_model(
     subject: &Subject,
     support_point: &[f64],
     spp_index: usize,
+    state_names: &[String],
 ) -> Result<Vec<SimulationRow>> {
     let nparams = model.metadata().parameters().len();
     if nparams != support_point.len() {
@@ -79,12 +97,10 @@ pub(crate) fn simulate_model(
     }
 
     let predictions: Vec<Prediction> = match model {
-        CompiledRuntimeModel::Ode(eq) => eq
-            .estimate_predictions_dense(subject, support_point)?
-            .get_predictions(),
-        CompiledRuntimeModel::Analytical(eq) => eq
-            .estimate_predictions_dense(subject, support_point)?
-            .get_predictions(),
+        CompiledRuntimeModel::Ode(eq) => eq.predict(subject, support_point)?.get_predictions(),
+        CompiledRuntimeModel::Analytical(eq) => {
+            eq.predict(subject, support_point)?.get_predictions()
+        }
         CompiledRuntimeModel::Sde(_) => {
             return Err(anyhow::anyhow!(
                 "SDE models are not supported for simulation"
@@ -96,7 +112,31 @@ pub(crate) fn simulate_model(
         predictions,
         subject.id(),
         spp_index,
+        state_names,
     ))
+}
+
+/// The name of each slot of the model's state vector, in slot order. A scalar
+/// state is named as declared (`central`); an array state gives one slot per
+/// element, named as the DSL indexes it (`transit[0]`, `transit[1]`, ...).
+pub(crate) fn state_slot_names(model: &CompiledRuntimeModel) -> Vec<String> {
+    let info = model.info();
+    let mut states = info.states.clone();
+    states.sort_by_key(|state| state.offset);
+    let mut names = Vec::with_capacity(info.state_len);
+    for (k, state) in states.iter().enumerate() {
+        let end = states
+            .get(k + 1)
+            .map(|next| next.offset)
+            .unwrap_or(info.state_len);
+        let span = end.saturating_sub(state.offset);
+        if span <= 1 {
+            names.push(state.name.clone());
+        } else {
+            names.extend((0..span).map(|j| format!("{}[{}]", state.name, j)));
+        }
+    }
+    names
 }
 
 /// Fit a model (given as DSL source) to the data and write the output artifacts.

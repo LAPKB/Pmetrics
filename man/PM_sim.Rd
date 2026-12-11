@@ -90,7 +90,8 @@ Michael Neely
 specified when the simulation was run.
 \item \emph{time} Time of the simulated observation.
 \item \emph{out} The simulated observation.
-\item \emph{outeq} The output equation number.
+\item \emph{outeq} The output label (character), matching an output declared in
+the model, e.g. \code{"1"} for \code{y[1]} or \code{"cp"} for \code{y[cp]}.
 }
 \item \strong{amt} Compartment amounts for each simulated template as a data frame with these columns:
 \itemize{
@@ -98,7 +99,8 @@ specified when the simulation was run.
 \item \emph{nsim} As for \code{obs}.
 \item \emph{time} As for \code{obs}.
 \item \emph{out} The simulated amount.
-\item \emph{comp} The compartment number that contains the \code{out} amount.
+\item \emph{comp} The label of the compartment that contains the \code{out} amount:
+\code{"2"} for \code{x[2]}, \code{"gut"} for \code{x[gut]} (character).
 }
 \item \strong{parValues}  A data frame with retained simulated parameter
 values after discarding any due to truncation limits. The data frame has these columns:
@@ -532,7 +534,7 @@ Examples:
 \verb{noise = list(out = list(coeff = c(0.1, 0.1))} or \code{noise = list(dose = list(coeff = c(5, 0.15, -0.01, 0.003)))}.
 \item \strong{filter} Optional. A quoted expression to filter the data. For example,
 \code{noise = list(dose = list(c(0.1, 0.1), filter = "dose > 0.1"))} or
-\code{noise = list(out = list(c(0.05, 0.15), filter = "outeq == 1 & time < 120"))}.
+\code{noise = list(out = list(c(0.05, 0.15), filter = "outeq == '1' & time < 120"))}.
 \item \strong{mode} Optional. The mode (method) of the noise. Default is \code{add}. Options are \code{add} or \code{exp}.
 \itemize{
 \item \code{add} An additive noise model. The new value is generated as
