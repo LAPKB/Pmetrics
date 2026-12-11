@@ -1154,53 +1154,16 @@ PM_model <- R6::R6Class(
 
       #### checks
 
-      # bolus and infusions
-      if (self$model_list$type == "ODE") { # only need to check these for ODE models
-        data_inputs <- pm_input_label(data$standard_data$input)
-        bolus <- unique(data_inputs[data$standard_data$dur == 0]) |> purrr::discard(~ is.na(.x))
-        infusion <- unique(data_inputs[data$standard_data$dur > 0]) |> purrr::discard(~ is.na(.x))
-        if (length(bolus) > 0) {
-          model_bolus <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$bolus
-          } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "bolus"))
-          }
-          missing_bolus <- setdiff(bolus, model_bolus)
-          if (length(missing_bolus) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model equations. Use {.code b[j]} or {.code bolus[j]}, for example, to represent bolus inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-        if (length(infusion) > 0) {
-          model_infusion <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$infusion
-          } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "infusion"))
-          }
-          missing_infusion <- setdiff(infusion, model_infusion)
-          if (length(missing_infusion) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model equations. Use {.code r[j]} or {.code rateiv[j]}, for example, to represent infusion inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-      }
-
-      # covariates
-      modelCov <- self$model_list$covariates
-      if (length(modelCov) > 0) {
-        dataCov <- tolower(getCov(data)$covnames)
-        missingCov <- modelCov[!modelCov %in% dataCov]
-        if (length(missingCov) > 0) { # if not identical, abort
-          msg <- c(msg, "{.arg {modelCov}} {?is/are} missing from the data.")
-          run_error <- run_error + 1
+      # inputs, route kinds, outputs and covariates against the model
+      if (run_error == 0) {
+        model_info <- pm_model_info(self)
+        data_problems <- c(
+          pm_data_route_problems(self, data$standard_data, model_info),
+          pm_data_covariate_problems(self, data$standard_data, model_info)
+        )
+        if (length(data_problems) > 0) {
+          msg <- c(msg, data_problems)
+          run_error <- run_error + length(data_problems)
         }
       }
 
@@ -1211,10 +1174,25 @@ PM_model <- R6::R6Class(
         run_error <- run_error + 1
       }
 
+      #### Prior: normalise fitted objects to their support points ####
+      if (inherits(prior, "PM_result")) {
+        prior <- prior$final
+      }
+      if (inherits(prior, "PM_final")) {
+        prior <- prior$data
+      }
+      if (inherits(prior, "PM_final_data")) {
+        prior <- prior$popPoints
+      }
+      if (is.matrix(prior)) {
+        prior <- as.data.frame(prior)
+      }
+      prior_is_sobol <- is.character(prior) && length(prior) == 1 && identical(tolower(prior), "sobol")
+
       #### Algorithm ####
       algorithm <- toupper(algorithm)
       if (cycles == 0) {
-        if (length(prior) == 1 && prior == "sobol") {
+        if (prior_is_sobol) {
           msg <- c(msg, "Cannot use {.code prior = 'sobol'} with {.code cycles = 0}.")
           run_error <- run_error + 1
         }
@@ -1268,6 +1246,9 @@ PM_model <- R6::R6Class(
 
         prior_names_raw <- names(prior_df)
         prior_names <- tolower(prior_names_raw)
+        # match case-insensitively, but write the names exactly as the model
+        # declares them (DSL parameter names are case-sensitive)
+        current_exact <- current_parameters
         current_parameters <- tolower(current_parameters)
 
         prob_idx <- which(prior_names == "prob")
@@ -1341,14 +1322,16 @@ PM_model <- R6::R6Class(
         }
 
         prior_df <- prior_df[, ordered_idx, drop = FALSE]
-        names(prior_df)[seq_along(current_parameters)] <- current_parameters
+        names(prior_df)[seq_along(current_parameters)] <- current_exact
         utils::write.csv(prior_df, file, row.names = FALSE)
 
         list(ok = TRUE, prior = "prior.csv", prior_dir = dirname(file), note = note)
       }
 
       # set prior
-      if (length(prior) == 1 && prior != "sobol") {
+      if (prior_is_sobol) {
+        prior <- "sobol"
+      } else if (is.data.frame(prior) || (length(prior) == 1 && (is.numeric(prior) || is.character(prior)))) {
         if (is.numeric(prior)) {
           # prior specified as a run number
           if (!file.exists(glue::glue("{path}/{prior}/outputs/theta.csv"))) {
@@ -1406,12 +1389,10 @@ PM_model <- R6::R6Class(
               msg <- c(msg, prior_res$note)
             }
           }
-        } else {
-          msg <- c(msg, "{.arg prior} must be a numeric run number or character filename.")
-          run_error <- run_error + 1
         }
       } else {
-        prior <- "sobol"
+        msg <- c(msg, "{.arg prior} must be {.val sobol}, a run number, a csv filename, a data frame of support points, or a {.cls PM_result}/{.cls PM_final} object.")
+        run_error <- run_error + 1
       }
 
       #### Abort if errors before creating new folder ####
@@ -1479,13 +1460,22 @@ PM_model <- R6::R6Class(
       label_data_csv(
         normalizePath(file.path(path_run, "inputs", "gendata.csv"), mustWork = FALSE)
       )
+      # Carry-forward covariates are marked in the data header for the backend.
+      pm_mark_locf_covariates_csv(
+        normalizePath(file.path(path_run, "inputs", "gendata.csv"), mustWork = FALSE),
+        pm_model_info(self)
+      )
 
       # Get ranges and calculate points
       ranges <- lapply(self$model_list$pri, function(x) {
         c(x$min, x$max)
       })
 
-      names(ranges) <- tolower(names(ranges))
+      # R-built models declare lower-case parameters in the DSL; DSL models
+      # keep the exact (case-sensitive) names they declare.
+      if (!isTRUE(self$model_list$from_dsl)) {
+        names(ranges) <- tolower(names(ranges))
+      }
       # Set initial grid points (only applies for sobol)
       marginal_densities <- sapply(ranges, function(x) {
         points / (x[2] - x[1])
@@ -1495,6 +1485,11 @@ PM_model <- R6::R6Class(
         msg <- c(msg, "Recommend increasing {.arg points} to at least {increase_to} to ensure adequate coverage of parameter space.")
       }
 
+
+      # The backend extends the idelta prediction grid to the last dose plus
+      # `tad`. Predictions are documented to run to the last dose or
+      # observation, so stretch `tad` to cover the last observation.
+      backend_tad <- max(as.numeric(tad), pm_tad_to_last_obs(data_filtered), na.rm = TRUE)
 
       if (intern) {
         ### CALL RUST
@@ -1512,7 +1507,7 @@ PM_model <- R6::R6Class(
                 pm_err_flatten(self$model_list$err[[i]], i)
               }),
               idelta = as.numeric(idelta),
-              tad = as.numeric(tad),
+              tad = as.numeric(backend_tad),
               max_cycles = as.numeric(cycles), # will be hardcoded in Rust to 0 for POSTPROB
               prior = prior, # needs warning if missing and algorithm = POSTPROB
               points = as.numeric(points), # only relevant for sobol prior
@@ -1670,26 +1665,8 @@ PM_model <- R6::R6Class(
         cli::cli_abort(c("x" = "theta must have the same number of columns as the number of parameters."))
       }
 
-      # Validate that all model covariates are present as columns in the
-      # template data. Missing covariates would cause a Rust panic in
-      # `fetch_cov!` and crash the R session, so abort early with a
-      # clear message.
-      model_covs <- tolower(self$model_list$covariates)
-      if (length(model_covs) > 0) {
-        template_data <- if (!is.null(data$standard_data)) data$standard_data else data$data
-        data_cols <- tolower(names(template_data))
-        missing_covs <- setdiff(model_covs, data_cols)
-        if (length(missing_covs) > 0) {
-          cli::cli_abort(c(
-            "x" = "Simulation template is missing model covariate{?s}: {.val {missing_covs}}.",
-            "i" = "Add the missing covariate{?s} to the template data (e.g. via {.fn addEvent}) before simulating."
-          ))
-        }
-      }
-
-
-      temp_csv <- tempfile(fileext = ".csv")
-      data$save(temp_csv, header = FALSE)
+      # Named columns are matched to the model parameters by name.
+      theta <- pm_order_theta(theta, self)
 
       if (is.null(self$dsl)) {
         self$compile(quiet = quiet)
@@ -1697,8 +1674,30 @@ PM_model <- R6::R6Class(
           cli::cli_abort(c("x" = "Model must be prepared before simulating."))
         }
       }
-      # Label the backend's copy of the data to match the DSL.
+
+      # Check inputs, route kinds, outputs and covariates against the model
+      # here, so mismatches do not reach the backend as raw panics (a missing
+      # covariate would otherwise give NaN or crash the session).
+      template_data <- if (!is.null(data$standard_data)) data$standard_data else data$data
+      model_info <- pm_model_info(self)
+      problems <- c(
+        pm_data_route_problems(self, template_data, model_info),
+        pm_data_covariate_problems(self, template_data, model_info)
+      )
+      if (length(problems) > 0) {
+        cli::cli_abort(c(
+          "x" = "The simulation template does not match the model:",
+          stats::setNames(problems, rep("*", length(problems)))
+        ))
+      }
+
+      temp_csv <- tempfile(fileext = ".csv")
+      data$save(temp_csv, header = FALSE)
+
+      # Label the backend's copy of the data to match the DSL, and mark
+      # carry-forward covariates.
       label_data_csv(temp_csv)
+      pm_mark_locf_covariates_csv(temp_csv, model_info)
       sim <- simulate_all(
         temp_csv,
         self$dsl,

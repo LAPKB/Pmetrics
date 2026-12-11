@@ -1485,6 +1485,8 @@ PM_sim <- R6::R6Class(
         # MAKE CSV ----------------------------------------------------------------
         
         if (!is.null(makecsv)) {
+          # the simulations actually made (nsim is ignored for theta-style poppar)
+          nsim <- length(unique(self$obs$nsim))
           if (nsub * nsim > 100) {
             # cli_ask is in PMutilities
             ans <- cli_ask("Creating a csv file with {nsub} templates * {nsim} simulations/template = {nsub * nsim} subjects can take a very long time. Do you wish to proceed (y/n)?")
@@ -1503,7 +1505,7 @@ PM_sim <- R6::R6Class(
           csv <- list()
           for (i in unique(template$standard_data$id)) {
             this_template <- template$standard_data |> filter(id == i)
-            for (j in 1:nsim) {
+            for (j in sort(unique(self$obs$nsim))) {
               this_sim <- self$obs |> filter(id == i, nsim == j)
               this_template$out[this_template$evid == 0] <- this_sim$out
               this_template$id <- paste(i, j, sep = "_")
@@ -1523,7 +1525,14 @@ PM_sim <- R6::R6Class(
           }
           csv$save(makecsv)
           
-          cli::cli_inform("The file {.file {makecsv}} was saved in {getwd()}.")
+          if (file.exists(makecsv)) {
+            cli::cli_inform("The file {.file {normalizePath(makecsv)}} was saved.")
+          } else {
+            cli::cli_warn(c(
+              "!" = "The file {.file {makecsv}} could not be written.",
+              "i" = "The simulated data did not pass {.fn PMcheck}; see the messages above."
+            ))
+          }
         }
         
         
@@ -1645,8 +1654,10 @@ PM_sim <- R6::R6Class(
         obs <- sim_res |> filter(comp == min(comp, na.rm = TRUE)) |> # obs are duplicated in every compartment
         select(id, nsim, time, out, outeq)
         
+        # amounts are reported once per output; keep one row per compartment
         amt <- sim_res |>
-        select(id, nsim, time, out = amt, comp)
+        select(id, nsim, time, out = amt, comp) |>
+        dplyr::distinct(id, nsim, time, comp, .keep_all = TRUE)
         
         # add output noise if specified
         if (!all(is.null(noise2))) {
@@ -1758,11 +1769,15 @@ PM_sim <- R6::R6Class(
           if (!is.null(this$filter)) {
             filter_status <- "filtered"
             filter_exprs <- rlang::parse_expr(this$filter)
-            filtered_data <- template |>
-            filter(!!filter_exprs)
+            # Evaluate the mask once and treat NA as FALSE, so rows where the
+            # filter column is NA (e.g. outeq on dose rows) are kept unchanged
+            # instead of being dropped.
+            mask <- rlang::eval_tidy(filter_exprs, data = template)
+            mask <- rep_len(as.logical(mask), nrow(template))
+            mask <- !is.na(mask) & mask
+            filtered_data <- template[mask, , drop = FALSE]
             # Keep the rest
-            remaining_data <- template |>
-            filter(not(!!filter_exprs))
+            remaining_data <- template[!mask, , drop = FALSE]
           } else {
             filter_status <- ""
             filtered_data <- template
@@ -1805,14 +1820,18 @@ PM_sim <- R6::R6Class(
             cli::cli_abort("x" = "Mode must be 'add' or 'exp'.")
           }
           
+          # Noisy times: keep rows that were at time 0 at 0 and never go
+          # below 0. Other columns are never touched here.
+          if (this$.col == "time") {
+            target_col$noisy <- ifelse(target_col$raw == 0, 0, pmax(target_col$noisy, 0))
+          }
+
           # put back the new noisy column
           filtered_data[[this$.col]] <- target_col$noisy
           
           combined <- bind_rows(filtered_data, remaining_data) |>
           arrange(index_) |>
           select(-index_)
-          # Fix initial times to be 0 in case they were mutated
-          combined[!duplicated(combined$id), "time"] <- 0
           
           template <- combined
         } # end for loop for each noise element
@@ -1822,13 +1841,21 @@ PM_sim <- R6::R6Class(
       
       makePredInt = function(template, predInt) {
         predTimes <- NA
-        numeqt <- max(template$outeq, na.rm = TRUE)
+        # outputs to predict: 1..max for numeric OUTEQ, else the labels used
+        outeq_num <- suppressWarnings(as.numeric(template$outeq))
+        if (all(is.na(template$outeq))) {
+          outputs <- 1
+        } else if (all(is.na(template$outeq) | !is.na(outeq_num))) {
+          outputs <- seq_len(max(outeq_num, na.rm = TRUE))
+        } else {
+          outputs <- unique(as.character(template$outeq[!is.na(template$outeq)]))
+        }
         if (is.list(predInt)) {
           # predInt is a list of (start,end,interval)
           if (any(sapply(predInt, length) != 3)) {
             cli::cli_abort(c("x" = "If a list, each element of predInt must be of the form {.code c(start, end, interval)}."))
           }
-          predTimes <- sapply(predInt, function(x) rep(seq(x[1], x[2], x[3]), each = numeqt))
+          predTimes <- sapply(predInt, function(x) rep(seq(x[1], x[2], x[3])))
           # catenate columns into single vector
           predTimes <- unlist(predTimes)
         } else {
@@ -1837,13 +1864,13 @@ PM_sim <- R6::R6Class(
             # predInt is a single value
             if (predInt != 0) {
               # it is not zero
-              predTimes <- rep(seq(0, ceiling(max(template$time, na.rm = T)), predInt)[-1], each = numeqt)
+              predTimes <- rep(seq(0, ceiling(max(template$time, na.rm = T)), predInt)[-1])
             }
             # it was 0 so do nothing
           } else {
             # predInt is a single vector of c(start,stop,interval)
             if (length(predInt) == 3) {
-              predTimes <- rep(seq(predInt[1], predInt[2], predInt[3]), each = numeqt)
+              predTimes <- rep(seq(predInt[1], predInt[2], predInt[3]))
             } else {
               cli::cli_abort(c(
                 "x" = "{.var predInt} is misspecified.",
@@ -1859,21 +1886,28 @@ PM_sim <- R6::R6Class(
         
         # second, add predInt if necessary
         if (!is.na(predTimes[1])) {
-          predTimes <- predTimes[predTimes > 0] # remove predictions at time 0
+          predTimes <- unique(predTimes[predTimes > 0]) # remove predictions at time 0
           dat3 <- dat2 |>
           group_by(.id) |>
           group_map(~ {
-            theseTimes <- predTimes[!predTimes %in% .x$time[.x$evid == 0]] # remove prediction times at times that are specified in template
-            numPred <- length(theseTimes)
-            newPred <- data.frame(matrix(NA, nrow = numPred, ncol = 1 + ncol(.x)))
-            names(newPred) <- c(".id", names(.x))
-            newPred[, 1] <- .y # .id
-            newPred[, 2] <- .x$id[1] # original id
-            newPred[, 3] <- 0 # evid
-            newPred[, 4] <- theseTimes # time
-            newPred[, 10] <- 1 # out
-            newPred[, 11] <- rep(1:numeqt, numPred / numeqt) # outeq
-            newPred
+            # per output, skip only the times already observed for that output
+            purrr::map(outputs, \(o) {
+              observed <- .x$time[.x$evid == 0 & !is.na(.x$outeq) & as.character(.x$outeq) == as.character(o)]
+              theseTimes <- predTimes[!predTimes %in% observed]
+              if (length(theseTimes) == 0) {
+                return(NULL)
+              }
+              newPred <- .x[rep(NA_integer_, length(theseTimes)), , drop = FALSE]
+              newPred$id <- .x$id[1]
+              newPred$evid <- 0
+              newPred$time <- theseTimes
+              newPred$out <- -1
+              newPred$outeq <- if (is.numeric(.x$outeq)) as.numeric(o) else as.character(o)
+              if ("cens" %in% names(newPred)) newPred$cens <- "none"
+              newPred$.id <- .y$.id
+              newPred
+            }) |>
+            bind_rows()
           }) |>
           bind_rows()
           new_dat <- bind_rows(dat2, dat3) |>
@@ -2496,6 +2530,8 @@ return(invisible(retValue))
 #' * **parValues** for simulated parameter values
 #' @param group Optional quoted values to group by, e.g. `group = "outeq"` or
 #' `group = c("id", "outeq")`.
+#' @param outeq Optional output equation(s) to summarize when `field = "obs"`,
+#' e.g. `outeq = 1`. Default (`NULL`) keeps all outputs.
 #' @param statistics The summary statistics to report.
 #' Default is  `c("mean", "sd", "median", "min", "max")`, but
 #' can be any subset of these and can also include specific quantiles, e.g. `c(25, "median", 75)`.
@@ -2516,7 +2552,7 @@ return(invisible(retValue))
 #' @seealso [PM_sim]
 #' @export
 summary.PM_sim <- function(
-  object, include, exclude, field = "obs", group = NULL,
+  object, include, exclude, field = "obs", group = NULL, outeq = NULL,
   statistics = c("mean", "sd", "median", "min", "max"),
   digits = getPMoptions("digits"), ...
 ) {
@@ -2535,6 +2571,17 @@ summary.PM_sim <- function(
     cli::cli_abort(c("x" = "Object does not appear to be a simulation."))
   }
   
+  # restrict to the requested output equation(s)
+  if (!is.null(outeq)) {
+    if (!"outeq" %in% names(dat)) {
+      cli::cli_abort(c("x" = "{.arg outeq} applies only to {.code field = \"obs\"}."))
+    }
+    keep <- as.character(dat$outeq) %in% as.character(outeq)
+    if (!any(keep)) {
+      cli::cli_abort(c("x" = "No simulated observations for {.arg outeq} {.val {outeq}}."))
+    }
+    dat <- dat[keep, , drop = FALSE]
+  }
   
   # loop through all the statistics
   summ <- purrr::map(
