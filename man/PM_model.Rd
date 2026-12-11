@@ -305,10 +305,12 @@ where \code{i} is the compartment number,
 \item \code{x[i]} for the compartment amount, where \code{i} is the compartment number.
 \item \code{rateiv[j]} or \code{R[j]} for the infusion rate of input \code{j}, where \code{j} is
 the input number in the data. An infusion may be a standalone additive term
-or one exact product with a scale, such as \code{R[1] * iv_scale}. The scale is
+or one exact product or quotient with a scale, such as \code{R[1] * iv_scale}
+or \code{R[1] / 2}. The scale is
 evaluated continuously in the differential equation.
 \item \code{B[j]} or \code{bolus[j]} for a bolus input. A bolus may be a standalone
-additive term or one exact product with a scale, such as \code{B[1] * v}.
+additive term or one exact product or quotient with a scale, such as
+\code{B[1] * v} or \code{B[1] / v}.
 The scale is applied to the bolus dose and does not affect an infusion with
 the same input number.
 
