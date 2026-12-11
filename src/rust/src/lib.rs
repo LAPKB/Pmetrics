@@ -44,7 +44,8 @@ fn simulate_one(
 
     let solver = solver.into_option();
     let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
-    let rows = executor::simulate_model(&model, first_subject, spp, 0)?;
+    let state_names = executor::state_slot_names(&model);
+    let rows = executor::simulate_model(&model, first_subject, spp, 0, &state_names)?;
 
     rows.into_dataframe()
         .map_err(|e| anyhow::anyhow!("Failed to build data frame: {}", e))
@@ -71,6 +72,7 @@ fn simulate_all(
     let subjects = data.subjects();
     let solver = solver.into_option();
     let model = executor::compile_dsl_uncached(model_source, solver.as_deref())?;
+    let state_names = executor::state_slot_names(&model);
 
     let rows: Vec<_> = theta
         .par_iter()
@@ -78,7 +80,7 @@ fn simulate_all(
         .map(|(i, spp)| {
             subjects
                 .par_iter()
-                .map(|subject| executor::simulate_model(&model, subject, spp, i))
+                .map(|subject| executor::simulate_model(&model, subject, spp, i, &state_names))
                 .collect::<Result<Vec<_>>>()
                 .map(|v| v.into_iter().flatten().collect::<Vec<_>>())
         })

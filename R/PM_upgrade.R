@@ -51,13 +51,13 @@ PM_upgrade <- function(x, warn = TRUE) {
     data
   }
 
-  # Inputs and outputs are labels (character), never positions. Older objects
+  # Inputs, outputs and compartments are labels (character), never positions. Older objects
   # stored them as numbers; convert silently, since the values are unchanged.
   pm_upgrade_label_columns <- function(data) {
     if (!is.data.frame(data)) {
       return(data)
     }
-    for (col in intersect(c("outeq", "input"), names(data))) {
+    for (col in intersect(c("outeq", "input", "comp"), names(data))) {
       if (!is.character(data[[col]])) {
         data[[col]] <- pm_label_col(data[[col]])
       }

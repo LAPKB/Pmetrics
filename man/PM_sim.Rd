@@ -99,7 +99,8 @@ the model, e.g. \code{"1"} for \code{y[1]} or \code{"cp"} for \code{y[cp]}.
 \item \emph{nsim} As for \code{obs}.
 \item \emph{time} As for \code{obs}.
 \item \emph{out} The simulated amount.
-\item \emph{comp} The compartment number that contains the \code{out} amount.
+\item \emph{comp} The label of the compartment that contains the \code{out} amount:
+\code{"2"} for \code{x[2]}, \code{"gut"} for \code{x[gut]} (character).
 }
 \item \strong{parValues}  A data frame with retained simulated parameter
 values after discarding any due to truncation limits. The data frame has these columns:

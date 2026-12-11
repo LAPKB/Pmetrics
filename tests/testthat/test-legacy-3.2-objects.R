@@ -101,3 +101,11 @@ testthat::test_that("copy() keeps the position binding of error models saved wit
   testthat::expect_match(code, "proportional\\(1, .*outeq = 1\\)")
   testthat::expect_match(code, "additive\\(2, .*outeq = 2\\)")
 })
+
+testthat::test_that("a 3.2 simulation maps stored compartment positions to state names", {
+  old <- legacy_fixture("sim_named.rds")
+  testthat::expect_type(old$data$amt$comp, "double")
+  loaded <- PM_sim$new(old)
+  testthat::expect_identical(unique(loaded$data$amt$comp), "central")
+  testthat::expect_identical(unique(PM_upgrade(old)$data$amt$comp), "central")
+})

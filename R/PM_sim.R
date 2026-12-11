@@ -38,7 +38,8 @@ PM_sim <- R6::R6Class(
     #'   - *nsim* As for `obs`.
     #'   - *time* As for `obs`.
     #'   - *out* The simulated amount.
-    #'   - *comp* The compartment number that contains the `out` amount.
+    #'   - *comp* The label of the compartment that contains the `out` amount:
+    #'   `"2"` for `x[2]`, `"gut"` for `x[gut]` (character).
     #' * **parValues**  A data frame with retained simulated parameter
     #' values after discarding any due to truncation limits. The data frame has these columns:
     #'   - *id* This column is only present if `usePost = TRUE`, since in that case
@@ -1643,22 +1644,23 @@ PM_sim <- R6::R6Class(
         sim_res <- mod$sim(template, thetas)
         sim_res$.id <- template$standard_data$id[match(sim_res$id, template$standard_data$id)]
         sim_res <- sim_res |>
-        rename(comp = state_index, nsim = spp_index, amt = state) |>
+        rename(nsim = spp_index, amt = state) |>
         mutate(nsim = nsim + 1)
         
-        # `outeq` is the output label (character) and is never shifted. The
-        # compartment index is normalized to the 1-based convention.
+        # `outeq` and `comp` are labels (character), never slots. Compartments
+        # keep the order the model declares them in, which is the order each
+        # prediction reports its state slots.
+        comp_order <- unique(as.character(sim_res$comp))
         sim_res <- sim_res |>
-          mutate(
-            outeq = pm_label_col(outeq),
-            comp = normalize_engine_index(comp)
-          )
+          mutate(outeq = pm_label_col(outeq), comp = as.character(comp))
         
         sim_res <- sim_res |>
-        arrange(.id, comp, nsim, time, match(outeq, pm_sort_labels(outeq))) |>
+        arrange(.id, match(comp, comp_order), nsim, time, match(outeq, pm_sort_labels(outeq))) |>
         select(-.id)
         
-        obs <- sim_res |> filter(comp == min(comp, na.rm = TRUE)) |> # obs are duplicated in every compartment
+        # Observations are repeated for every compartment; keep one copy.
+        first_comp <- comp_order[comp_order %in% sim_res$comp][1]
+        obs <- sim_res |> filter(comp == first_comp) |>
         select(id, nsim, time, out, outeq)
         
         amt <- sim_res |>
@@ -2775,6 +2777,19 @@ pm_upgrade_sim_data <- function(sim_data) {
       outeq <- rep(NA_character_, length(pos))
       outeq[in_range] <- labels[pos[in_range]]
       sim_data$obs$outeq <- outeq
+    }
+  }
+  # Compartments were stored as 1-based positions in the declared state order.
+  if (is.data.frame(sim_data$amt) && is.numeric(sim_data$amt$comp) &&
+    inherits(sim_data$model, "PM_model")) {
+    states <- as.character(sim_data$model$model_list$states)
+    pos <- sim_data$amt$comp
+    in_range <- !is.na(pos) & pos >= 1 & pos <= length(states) & pos == round(pos)
+    if (length(states) > 0 && !identical(states, as.character(seq_along(states))) &&
+      all(in_range | is.na(pos))) {
+      comp <- rep(NA_character_, length(pos))
+      comp[in_range] <- states[pos[in_range]]
+      sim_data$amt$comp <- comp
     }
   }
   for (nm in names(sim_data)) {

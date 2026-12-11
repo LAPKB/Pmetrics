@@ -85,6 +85,7 @@ pub(crate) fn simulate_model(
     subject: &Subject,
     support_point: &[f64],
     spp_index: usize,
+    state_names: &[String],
 ) -> Result<Vec<SimulationRow>> {
     let nparams = model.metadata().parameters().len();
     if nparams != support_point.len() {
@@ -111,7 +112,31 @@ pub(crate) fn simulate_model(
         predictions,
         subject.id(),
         spp_index,
+        state_names,
     ))
+}
+
+/// The name of each slot of the model's state vector, in slot order. A scalar
+/// state is named as declared (`central`); an array state gives one slot per
+/// element, named as the DSL indexes it (`transit[0]`, `transit[1]`, ...).
+pub(crate) fn state_slot_names(model: &CompiledRuntimeModel) -> Vec<String> {
+    let info = model.info();
+    let mut states = info.states.clone();
+    states.sort_by_key(|state| state.offset);
+    let mut names = Vec::with_capacity(info.state_len);
+    for (k, state) in states.iter().enumerate() {
+        let end = states
+            .get(k + 1)
+            .map(|next| next.offset)
+            .unwrap_or(info.state_len);
+        let span = end.saturating_sub(state.offset);
+        if span <= 1 {
+            names.push(state.name.clone());
+        } else {
+            names.extend((0..span).map(|j| format!("{}[{}]", state.name, j)));
+        }
+    }
+    names
 }
 
 /// Fit a model (given as DSL source) to the data and write the output artifacts.

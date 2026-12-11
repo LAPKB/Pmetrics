@@ -93,9 +93,9 @@ has_nonliteral_index <- function(fn_or_expr, targets) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
         idx <- expr[[3]]
-        # Inputs and outputs are indexed by label, which may also be a bare
-        # name (`y[cp]`) or a string (`y["cp"]`).
-        if (target_name %in% pm_label_targets() &&
+        # Inputs, outputs and compartments are indexed by label, which may
+        # also be a bare name (`y[cp]`, `x[gut]`) or a string (`y["cp"]`).
+        if (target_name %in% c(pm_label_targets(), "x", "dx") &&
           (is.symbol(idx) || (is.character(idx) && length(idx) == 1))) {
           return(FALSE)
         }
@@ -153,7 +153,12 @@ pm_dsl_reserved_names <- function() {
     "log10", "log2", "logit", "max", "min", "pow", "round", "sigmoid", "sin",
     "sqrt", "tan", "tanh",
     # utility functions
-    "estimate_effect_2", "estimate_effect_3"
+    "estimate_effect_2", "estimate_effect_3",
+    # words the DSL lexer reads as keywords
+    "model", "kind", "ode", "analytical", "sde", "parameters", "constants",
+    "covariates", "states", "routes", "derive", "dynamics", "outputs", "init",
+    "drift", "diffusion", "particles", "if", "else", "for", "in", "let",
+    "true", "false"
   )
 }
 

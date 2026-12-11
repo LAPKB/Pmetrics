@@ -253,8 +253,21 @@ PM_model <- R6::R6Class(
     #' * **Explicit equations** are ordinary differential equations that directly define a model.
     #' Use the following notation in equations:
     #'   - `dx[i]` for the change in amount with respect to time (i.e., \eqn{dx/dt}),
-    #' where `i` is the compartment number,
-    #'   - `x[i]` for the compartment amount, where `i` is the compartment number.
+    #' where `i` is the compartment label,
+    #'   - `x[i]` for the compartment amount. The compartment label `i` is a number
+    #' such as `x[2]` or a bare name such as `x[gut]`, and the two can be mixed.
+    #' `x[2]` is the compartment labelled `"2"`. A name must not also be a
+    #' parameter, covariate or variable. Simulation output reports compartments
+    #' by these labels (the `comp` column). Analytical models have numbered
+    #' compartments only.
+    #'
+    #'     For example,
+    #'     ```
+    #'     eqn = function() {
+    #'      dx[gut] = -ka * x[gut] + B[oral]
+    #'      dx[central] = ka * x[gut] + R[iv] - ke * x[central]
+    #'     }
+    #'     ```
     #'   - `rateiv[j]` or `R[j]` for the infusion rate of input `j`, where `j` is
     #' the input label: a number such as `1` or a bare name such as `iv`. It is
     #' matched exactly, including case, against the `input` column of the data,
@@ -763,7 +776,7 @@ PM_model <- R6::R6Class(
       # A bare label such as `y[cp]` must not reuse a variable name.
       label_conflicts <- label_name_conflicts(self$arg_list)
       if (length(label_conflicts) > 0) {
-        msg <- c(msg, "Input or output label{?s} {.val {label_conflicts}} {?is/are} also used as a parameter, covariate or variable name. Rename one of them.")
+        msg <- c(msg, "Input, output or compartment label{?s} {.val {label_conflicts}} {?is/are} also used as a parameter, covariate, variable or reserved name. Rename one of them.")
       }
       # Validate the output each error model is declared for. R-defined models
       # declare outputs as `y[label]`, and error models name that label.
@@ -822,6 +835,13 @@ PM_model <- R6::R6Class(
       self$model_list$type <- type
       # Labels are matched by exact name, so their case is kept.
       self$model_list$outputs <- outputs
+      # Compartment labels (`x[2]` -> "2", `x[gut]` -> "gut"), in the order
+      # the DSL declares the states; simulation output reports them by label.
+      self$model_list$states <- if (type == "Analytical") {
+        as.character(seq_len(n_eqn))
+      } else {
+        model_state_labels(self$arg_list)
+      }
       # Marks a model built with exact INPUT/OUTEQ labels (Pmetrics >= 3.3).
       self$model_list$label_scheme <- "exact"
 
@@ -1678,7 +1698,10 @@ PM_model <- R6::R6Class(
       )
       # `outeq` is the output label (e.g. "1" or "cp"), never a slot.
       sim$outeq <- as.character(sim$outeq)
-      sim$state_index <- sim$state_index + 1L
+      # `comp` is the compartment label: "2" for `x[2]`, "gut" for `x[gut]`,
+      # or the state name a DSL model declares.
+      sim$comp <- pm_state_label(sim$state_name, self$model_list$states)
+      sim$state_name <- NULL
 
       return(sim)
     },
@@ -2678,7 +2701,7 @@ plot.PM_model <- function(x,
     map(
       purrr::keep,
       stringr::str_detect,
-      stringr::regex("dX\\[\\d+\\]|XP\\(\\d+\\)", ignore_case = TRUE)
+      stringr::regex("dX\\[[^]]+\\]|XP\\(\\d+\\)", ignore_case = TRUE)
     ) |>
     unlist()
 
@@ -2960,11 +2983,12 @@ plot.PM_model <- function(x,
     return(terms)
   }
 
-  # Extract x[i] pattern from expression
+  # Extract the compartment label of an x[i] pattern ("2" for x[2], "gut"
+  # for x[gut]).
   extract_x_pattern <- function(expr) {
     if (is.call(expr) && as.character(expr[[1]]) == "[" &&
       length(expr) == 3 && as.character(expr[[2]]) == "x") {
-      return(as.numeric(as.character(expr[[3]])))
+      return(pm_index_label(expr[[3]]))
     }
     return(NULL)
   }
@@ -2981,7 +3005,7 @@ plot.PM_model <- function(x,
 
       if (is.call(lhs) && as.character(lhs[[1]]) == "[" &&
         length(lhs) >= 3 && as.character(lhs[[2]]) == "dx") {
-        comp_num <- as.numeric(as.character(lhs[[3]]))
+        comp_num <- pm_index_label(lhs[[3]])
         compartments <- unique(c(compartments, comp_num))
 
         # dist_terms <- distribute_product(rhs)
@@ -3020,7 +3044,7 @@ plot.PM_model <- function(x,
         if (used[j] || tj$sign != "+") next
 
         # Match by coeff and x_index
-        if (identical(ti$coeff, tj$coeff) && ti$x_index == tj$x_index) {
+        if (identical(ti$coeff, tj$coeff) && identical(ti$x_index, tj$x_index)) {
           connections <- append(connections, list(list(
             from = ti$comp,
             to = tj$comp,
@@ -3033,18 +3057,24 @@ plot.PM_model <- function(x,
         }
       }
 
-      # If no match, it's elimination
+      # If no match, it's elimination (no destination compartment)
       if (!match_found) {
         connections <- append(connections, list(list(
           from = ti$comp,
-          to = 0,
+          to = NA_character_,
           coeff = ti$coeff
         )))
         used[i] <- TRUE
       }
     }
 
-    return(list(connections = connections, compartments = sort(compartments)))
+    # Numbered compartments first, in numeric order, then named ones.
+    numbered <- grepl("^[0-9]+$", compartments)
+    compartments <- c(
+      compartments[numbered][order(as.integer(compartments[numbered]))],
+      compartments[!numbered]
+    )
+    return(list(connections = connections, compartments = compartments))
   }
 
 
@@ -3063,13 +3093,13 @@ plot.PM_model <- function(x,
     # Circular layout
     radius <- 4
     angles <- seq(0, 2 * pi, length.out = n_comp + 1)[-(n_comp + 1)]
-    angles <- angles - angles[which(compartments == 1)] + pi / 2
+    angles <- angles - angles[1] + pi / 2
     x_pos <- radius * cos(angles)
     y_pos <- radius * sin(angles)
     layout_df <- data.frame(compartment = compartments, x = x_pos, y = y_pos)
 
     # Elimination
-    elim_comps <- unique(sapply(connections, function(c) if (c$to == 0) c$from else NULL))
+    elim_comps <- unique(sapply(connections, function(c) if (is.na(c$to)) c$from else NULL))
     elim_comps <- elim_comps[!sapply(elim_comps, is.null)]
 
     arrow_segments <- list()
@@ -3086,9 +3116,9 @@ plot.PM_model <- function(x,
     duplicates <- pair_keys$original[which(pair_keys$sorted %in% names(dup_table[dup_table > 1]))]
 
     for (conn in connections) {
-      from <- as.numeric(conn$from)
-      to <- as.numeric(conn$to)
-      if (to == 0) next
+      from <- as.character(conn$from)
+      to <- as.character(conn$to)
+      if (is.na(to)) next
 
       from_pos <- layout_df |> filter(compartment == from)
       to_pos <- layout_df |> filter(compartment == to)
@@ -3247,8 +3277,18 @@ plot.PM_model <- function(x,
   # equations <- parse_equations(this_model)
   # Expand and distribute equations
 
-  expanded_equations <- purrr::map(as.list(parse(text = tolower(eqns))), expand_distribute)
-  outputs <- parse_output_equations(as.list(parse(text = tolower(outs))))
+  # Lowercase the code but not the labels inside `[...]`, which keep their
+  # case (`x[Gut]`, `y[CP]`), as in the model and its simulation output.
+  lower_outside_brackets <- function(txt) {
+    vapply(txt, function(line) {
+      pieces <- regmatches(line, gregexpr("\\[[^]]*\\]", line), invert = NA)[[1]]
+      outside <- seq(1, length(pieces), by = 2)
+      pieces[outside] <- tolower(pieces[outside])
+      paste(pieces, collapse = "")
+    }, character(1), USE.NAMES = FALSE)
+  }
+  expanded_equations <- purrr::map(as.list(parse(text = lower_outside_brackets(eqns))), expand_distribute)
+  outputs <- parse_output_equations(as.list(parse(text = lower_outside_brackets(outs))))
   out_comp <- map_chr(outputs, function(o) {
     if (!is.null(o$compartment)) {
       as.character(o$compartment)
@@ -3257,8 +3297,8 @@ plot.PM_model <- function(x,
     }
   })
   result <- extract_connections(expanded_equations)
-  elim_count <- sum(sapply(result$connections, function(c) c$to == 0))
-  elim_coeff <- map_chr(result$connections, function(c) if (c$to == 0) c$coeff else NA) |> keep(~ !is.na(.))
+  elim_count <- sum(sapply(result$connections, function(c) is.na(c$to)))
+  elim_coeff <- map_chr(result$connections, function(c) if (is.na(c$to)) c$coeff else NA) |> keep(~ !is.na(.))
 
   cli::cli_h1("Model elements")
   cli::cli_text("{length(result$compartments)} compartments")

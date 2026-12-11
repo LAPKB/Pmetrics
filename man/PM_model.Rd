@@ -302,8 +302,21 @@ here is a code snippet illustrating the inclusion of the required parameter.
 Use the following notation in equations:
 \itemize{
 \item \code{dx[i]} for the change in amount with respect to time (i.e., \eqn{dx/dt}),
-where \code{i} is the compartment number,
-\item \code{x[i]} for the compartment amount, where \code{i} is the compartment number.
+where \code{i} is the compartment label,
+\item \code{x[i]} for the compartment amount. The compartment label \code{i} is a number
+such as \code{x[2]} or a bare name such as \code{x[gut]}, and the two can be mixed.
+\code{x[2]} is the compartment labelled \code{"2"}. A name must not also be a
+parameter, covariate or variable. Simulation output reports compartments
+by these labels (the \code{comp} column). Analytical models have numbered
+compartments only.
+
+For example,
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{eqn = function() \{
+ dx[gut] = -ka * x[gut] + B[oral]
+ dx[central] = ka * x[gut] + R[iv] - ke * x[central]
+\}
+}\if{html}{\out{</div>}}
 \item \code{rateiv[j]} or \code{R[j]} for the infusion rate of input \code{j}, where \code{j} is
 the input label: a number such as \code{1} or a bare name such as \code{iv}. It is
 matched exactly, including case, against the \code{input} column of the data,

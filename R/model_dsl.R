@@ -391,8 +391,14 @@ expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
   if (op == "[") {
     var <- tolower(as.character(expr[[2]]))
     idx_raw <- expr[[3]]
-    if (var %in% c("b", "bolus", "rateiv", "r")) {
+    if (var %in% c("b", "bolus", "rateiv", "r", "x")) {
       idx <- pm_index_label(idx_raw)
+      if (is.null(idx)) {
+        cli::cli_abort(c(
+          "x" = "Dynamic (non-literal) indices are not supported in the DSL backend.",
+          "i" = "Use literal indices such as {.code x[1]} or {.code x[gut]}."
+        ))
+      }
     } else {
       if (!(is.numeric(idx_raw) && length(idx_raw) == 1)) {
         cli::cli_abort(c(
@@ -426,7 +432,7 @@ expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
         "i" = "Use {.code R[1]}, {.code R[1] * scale}, or {.code scale * R[1]}."
       ))
     }
-    return(sprintf("%s%d", var, idx))
+    return(pm_state_ident(idx))
   }
 
   # R conditionals are expressions, but the DSL can only place one as a whole
@@ -809,14 +815,14 @@ dsl_eqn_block <- function(fun, ctx, fa_values = NULL) {
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
-      if (tgt != "dx") {
-        dsl_unsupported(e, sprintf("Unexpected assignment to %s[%s] in the equation block:", tgt, idx))
+      idx <- pm_index_label(lhs[[3]])
+      if (tgt != "dx" || is.null(idx)) {
+        dsl_unsupported(e, sprintf("Unexpected assignment to %s in the equation block:", deparse1(lhs)))
       }
       res <- dsl_extract_routes(rhs, idx, ctx, fa_values)
       routes <- c(routes, res$routes)
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
-      dx_lines <- dsl_c(dx_lines, dsl_lines(sprintf("dx(x%d) = %s", idx, res$expr), label))
+      dx_lines <- dsl_c(dx_lines, dsl_lines(sprintf("dx(%s) = %s", pm_state_ident(idx), res$expr), label))
     } else {
       # Scalar (secondary/derived) assignment.
       name <- tolower(as.character(lhs))
@@ -1053,13 +1059,13 @@ dsl_ini_block <- function(fun, ctx) {
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
-      if (tgt != "x") {
-        cli::cli_abort("Unexpected indexed assignment to {.code {tgt}[{idx}]} in initial-conditions block.")
+      idx <- pm_index_label(lhs[[3]])
+      if (tgt != "x" || is.null(idx)) {
+        cli::cli_abort("Unexpected indexed assignment to {.code {deparse1(lhs)}} in initial-conditions block.")
       }
       code <- expr_to_dsl(rhs, ctx, allow_if = TRUE)
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
-      lines <- dsl_c(lines, dsl_lines(sprintf("init(x%d) = %s", idx, code), label))
+      lines <- dsl_c(lines, dsl_lines(sprintf("init(%s) = %s", pm_state_ident(idx), code), label))
     } else {
       name <- tolower(as.character(lhs))
       code <- expr_to_dsl(rhs, ctx, allow_if = TRUE)
@@ -1101,7 +1107,7 @@ dsl_finalize_routes <- function(routes) {
 
     for (kd in c("bolus", "infusion")) {
       kind_routes <- Filter(function(r) identical(r$kind, kd), grp)
-      comps <- unique(vapply(kind_routes, function(r) as.integer(r$comp), integer(1)))
+      comps <- unique(vapply(kind_routes, function(r) as.character(r$comp), character(1)))
       if (length(comps) == 0) next
       if (length(comps) > 1) {
         cli::cli_abort(c(
@@ -1166,8 +1172,8 @@ pm_index_label <- function(idx) {
   if (!pm_valid_label(label)) {
     cli::cli_abort(
       c(
-        "x" = "{.val {label}} cannot be used as an input or output label.",
-        "i" = "Use a whole number such as {.code y[1]}, or a name made of letters, digits and underscores, such as {.code y[cp]}."
+        "x" = "{.val {label}} cannot be used as a label.",
+        "i" = "Use a whole number such as {.code y[1]} or {.code x[2]}, or a name made of letters, digits and underscores, such as {.code y[cp]} or {.code x[gut]}."
       ),
       call = NULL
     )
@@ -1214,6 +1220,63 @@ out_block_labels <- function(fun) {
   get_assignment_labels(fun, "y")
 }
 
+# Unique labels used as the index of any of `targets` (read or assigned), in
+# the order they first appear. Non-literal indices are skipped.
+get_index_labels <- function(fn_or_expr, targets) {
+  if (is.null(fn_or_expr)) {
+    return(character(0))
+  }
+  targets <- tolower(targets)
+  found <- character(0)
+  walk <- function(expr) {
+    if (is.call(expr)) {
+      label <- pm_expr_label(expr, targets)
+      if (!is.null(label)) found <<- c(found, label)
+      lapply(as.list(expr), walk)
+    }
+    invisible(NULL)
+  }
+  walk(if (is.function(fn_or_expr)) body(fn_or_expr) else fn_or_expr)
+  unique(found)
+}
+
+# The state (compartment) labels of an R-defined ODE model, in the order the
+# DSL declares them. A state is written `x[2]` or `x[gut]`; `x[2]` is the label
+# "2". Numbered states come first in numeric order (so an all-numbered model
+# declares `x1, x2, ...` as before), then named states in the order they first
+# appear.
+model_state_labels <- function(arg_list) {
+  labels <- unique(c(
+    get_index_labels(arg_list$eqn, c("dx", "x")),
+    get_index_labels(arg_list$ini, "x"),
+    get_index_labels(arg_list$out, "x")
+  ))
+  numbered <- grepl("^[0-9]+$", labels)
+  nums <- unique(as.integer(labels[numbered]))
+  c(as.character(sort(nums)), labels[!numbered])
+}
+
+# The DSL identifier of a state label. DSL states must be identifiers, so the
+# number `2` is written `x2`; a name such as `gut` is used as it is.
+pm_state_ident <- function(label) {
+  label <- as.character(label)
+  numbered <- grepl("^[0-9]+$", label)
+  label[numbered] <- paste0("x", as.integer(label[numbered]))
+  label
+}
+
+# The R label of a DSL state identifier: `x2` -> "2", `gut` -> "gut". R models
+# render numbered states as `x<n>`; a DSL model's state names (and array slots
+# such as `transit[0]`) are their own labels.
+pm_state_label <- function(ident, labels = NULL) {
+  ident <- as.character(ident)
+  if (length(labels) == 0) {
+    return(ident)
+  }
+  label <- labels[match(ident, pm_state_ident(labels))]
+  ifelse(is.na(label), ident, label)
+}
+
 # The model's output labels, in declaration order. DSL models declare them
 # explicitly; R-defined models declare outputs as `y[label]`.
 model_output_labels <- function(model) {
@@ -1224,8 +1287,8 @@ model_output_labels <- function(model) {
   }
 }
 
-# Input and output labels that reuse the name of a parameter, covariate, state
-# or derived value. A bare name such as `y[cp]` reads like a variable, so a
+# Input, output and compartment labels that reuse the name of a parameter,
+# covariate, state or derived value. A bare name such as `y[cp]` reads like a variable, so a
 # label that is also a variable would be ambiguous and is rejected.
 label_name_conflicts <- function(arg_list) {
   labels <- unique(c(
@@ -1236,7 +1299,9 @@ label_name_conflicts <- function(arg_list) {
     get_assignment_labels(arg_list$fa, "fa")
   ))
   labels <- labels[!grepl("^[0-9]+$", labels)]
-  if (length(labels) == 0) {
+  state_labels <- model_state_labels(arg_list)
+  named_states <- state_labels[!grepl("^[0-9]+$", state_labels)]
+  if (length(labels) == 0 && length(named_states) == 0) {
     return(character(0))
   }
   names_in_use <- unique(tolower(c(
@@ -1247,13 +1312,19 @@ label_name_conflicts <- function(arg_list) {
       dsl_assigned_names
     ))
   )))
-  states <- paste0("x", seq_len(max(
-    get_max_assignment_index(arg_list$eqn, "dx"),
-    get_max_index(arg_list$eqn, "x"),
-    get_max_index(arg_list$out, "x"),
-    0L
-  )))
-  labels[tolower(labels) %in% c(names_in_use, states)]
+  states <- tolower(pm_state_ident(state_labels))
+  # A named state is a DSL identifier, so it must not reuse a parameter,
+  # covariate or variable name, a reserved DSL name, or the `x<n>` name of a
+  # numbered state (`x[x2]` next to `x[2]`).
+  numbered_idents <- tolower(pm_state_ident(state_labels[grepl("^[0-9]+$", state_labels)]))
+  state_conflicts <- named_states[tolower(named_states) %in% c(
+    names_in_use, numbered_idents, pm_dsl_reserved_names(), "t", "x", "dx", "y", "b", "r",
+    "bolus", "rateiv", "cov", "p"
+  )]
+  unique(c(
+    labels[tolower(labels) %in% c(names_in_use, states)],
+    state_conflicts
+  ))
 }
 
 dsl_analytical_structure <- function(tem) {
@@ -1329,7 +1400,7 @@ dsl_render <- function(model) {
   conflicts <- label_name_conflicts(arg_list)
   if (length(conflicts) > 0) {
     cli::cli_abort(c(
-      "x" = "Input or output label{?s} {.val {conflicts}} {?is/are} also used as a variable name.",
+      "x" = "Input, output or compartment label{?s} {.val {conflicts}} {?is/are} also used as a variable or reserved name.",
       "i" = "Rename the label or the parameter, covariate or derived value it shares a name with."
     ), call = NULL)
   }
@@ -1404,14 +1475,8 @@ dsl_render <- function(model) {
     }
   }
 
-  # Number of states and outputs.
-  n_states <- max(
-    get_max_assignment_index(arg_list$eqn, "dx"),
-    get_max_index(arg_list$eqn, "x"),
-    if (!is.null(arg_list$ini)) get_max_index(arg_list$ini, "x") else 0L,
-    get_max_index(arg_list$out, "x")
-  )
-  states <- paste0("x", seq_len(n_states))
+  # States (compartments) and outputs, by label.
+  states <- pm_state_ident(model_state_labels(arg_list))
   outputs <- out_block_labels(arg_list$out)
 
   # Inputs remain explicit in the derivatives; the DSL infers their routes.
@@ -1457,6 +1522,15 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
     ))
   }
 
+  # Analytical structures have numbered compartments only.
+  named_states <- get_index_labels(arg_list$out, "x")
+  named_states <- named_states[!grepl("^[0-9]+$", named_states)]
+  if (length(named_states) > 0) {
+    cli::cli_abort(c(
+      "x" = "Analytical models have numbered compartments; {.code x[{named_states[1]}]} cannot be used.",
+      "i" = "Refer to compartments by number, for example {.code x[1]}."
+    ), call = NULL)
+  }
   out <- dsl_out_block(arg_list$out, ctx)
   derived <- dsl_c(derived, out$derived)
 

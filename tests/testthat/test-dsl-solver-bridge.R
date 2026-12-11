@@ -78,7 +78,7 @@ test_that("simulation forwards the solver and returns output labels", {
         out = 10,
         outeq = "cp",
         state = 10,
-        state_index = 0L,
+        state_name = "central",
         spp_index = 0L
       )
     },
@@ -89,5 +89,6 @@ test_that("simulation forwards the solver and returns output labels", {
 
   expect_identical(captured_solver, "tsit45")
   expect_identical(result$outeq, "cp")
-  expect_identical(result$state_index, 1L)
+  expect_identical(result$comp, "central")
+  expect_false("state_name" %in% names(result))
 })
