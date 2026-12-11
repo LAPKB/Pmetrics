@@ -615,10 +615,10 @@ PM_sim <- R6::R6Class(
             # class methods. Models stored inside saved `PM_result` objects may
             # carry outdated methods (R6 serializes method closures), so using
             # them directly can invoke removed functions.
-            model <- PM_model$new(poppar$model, compile = FALSE)
+            model <- PM_model$new(poppar$model, compile = FALSE, quiet = quiet)
             msg <- c(msg, "Model obtained from {.arg PM_result}.")
           } else {
-            model <- PM_model$new(model, compile = FALSE) # compile later
+            model <- PM_model$new(model, compile = FALSE, quiet = quiet) # compile later
           }
           
           if (missing(data)) {
@@ -746,7 +746,7 @@ PM_sim <- R6::R6Class(
           # Always reconstruct through PM_model$new so the model uses the current
           # class methods. Models supplied from saved objects may carry outdated
           # methods (R6 serializes method closures).
-          model <- PM_model$new(model, compile = FALSE) # compile later
+          model <- PM_model$new(model, compile = FALSE, quiet = quiet) # compile later
           
           if (missing(data)) {
             data <- "data.csv"
@@ -1000,8 +1000,17 @@ PM_sim <- R6::R6Class(
           cli::cli_abort(c("x" = "No subjects to simulate."))
         }
         
-        # Outputs are matched by label; a future crosscheck should compare
-        # pm_output_labels(template$outeq) with model_output_labels(model).
+        # Outputs are matched by exact label, so an observation whose OUTEQ
+        # is not a model output (e.g. "CP" for `y[cp]`) can never be predicted.
+        model_outputs <- model_output_labels(model)
+        template_outputs <- pm_output_labels(template$outeq[template$evid == 0])
+        unknown_outputs <- setdiff(template_outputs, model_outputs)
+        if (length(model_outputs) > 0 && length(unknown_outputs) > 0) {
+          cli::cli_abort(c(
+            "x" = "OUTEQ {.val {unknown_outputs}} in the data {?is/are} not {?an output/outputs} of the model.",
+            "i" = "Model output{?s}: {.val {model_outputs}}. Labels are matched exactly, including case."
+          ))
+        }
         
         # if (!identical(sort(template_covnames), sort(mod_list$cov))) {
         #   cli::cli_abort(c("x" = "Covariate names in model and data do not match."))
@@ -1718,6 +1727,15 @@ PM_sim <- R6::R6Class(
             class(simout$data) <- c("PM_sim_data", "list") # ensure class is correct
           }
           self$data <- simout$data
+        }
+        # Simulations saved by older Pmetrics stored `outeq` and `input` as
+        # numbers; they are labels (character) now.
+        if (inherits(self$data, "PM_simlist")) {
+          for (i in seq_along(self$data)) {
+            self$data[[i]] <- pm_upgrade_sim_data(self$data[[i]])
+          }
+        } else {
+          self$data <- pm_upgrade_sim_data(self$data)
         }
         return(self)
       }, # end populate
@@ -2725,4 +2743,45 @@ generate_multimodal_samples <- function(num_samples, weights, means, cov_matrix,
     total_cov = total_cov,
     total_nsim = total_nsim
   ))
+}
+
+# Convert the label columns of one simulation's data (`obs`, `amt`, ...) to
+# character, keeping the list's class.
+pm_upgrade_sim_data <- function(sim_data) {
+  if (!is.list(sim_data) || is.data.frame(sim_data)) {
+    return(sim_data)
+  }
+  cls <- class(sim_data)
+  if (inherits(sim_data$model, "PM_model")) {
+    # Rebuild so the stored model uses current methods and labels.
+    upgraded <- tryCatch(
+      PM_model$new(sim_data$model, compile = FALSE, quiet = TRUE),
+      error = function(e) NULL
+    )
+    if (!is.null(upgraded) && !is.null(upgraded$model_list)) {
+      sim_data$model <- upgraded
+    }
+  }
+  # Older simulations stored each output as its 1-based position, not its
+  # label. Where the model names its outputs (e.g. `cp`), map the position
+  # back to that name; numbered outputs are already their own label.
+  if (is.data.frame(sim_data$obs) && is.numeric(sim_data$obs$outeq) &&
+    inherits(sim_data$model, "PM_model")) {
+    labels <- model_output_labels(sim_data$model)
+    pos <- sim_data$obs$outeq
+    in_range <- !is.na(pos) & pos >= 1 & pos <= length(labels) & pos == round(pos)
+    if (length(labels) > 0 && !identical(labels, as.character(seq_along(labels))) &&
+      all(in_range | is.na(pos))) {
+      outeq <- rep(NA_character_, length(pos))
+      outeq[in_range] <- labels[pos[in_range]]
+      sim_data$obs$outeq <- outeq
+    }
+  }
+  for (nm in names(sim_data)) {
+    if (is.data.frame(sim_data[[nm]])) {
+      sim_data[[nm]] <- PM_upgrade(sim_data[[nm]], warn = FALSE)
+    }
+  }
+  class(sim_data) <- cls
+  sim_data
 }

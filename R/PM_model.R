@@ -129,6 +129,8 @@ PM_model <- R6::R6Class(
     #'     ```
     #'     Note the comma separating the creator functions, "`c(`" to open the vector and "`)`" to close the vector.
     #'     Names are case-insensitive and are converted to lowercase for Rust.
+    #'     Input and output labels (see `eqn` and `out`) are the exception: they
+    #'     keep their case, because they must match the data exactly.
     #' * **Functions** define the other parts of the model, including *secondary (global)
     #' equations*, *model equations* (e.g. ODEs), *lag time*, *bioavailability*, *initial conditions*,
     #' and *outputs*. These parts of the model are defined as R functions without arguments,
@@ -144,7 +146,8 @@ PM_model <- R6::R6Class(
     #'     ```
     #'     Note the absence of arguments between the "`()`", the opening curly brace "`{`" to start
     #'     the function body and the closing curly brace "`}`" to end the body.
-    #'     Again, all R code will be converted to lowercase prior to translation into Rust.
+    #'     Again, all R code will be converted to lowercase prior to translation into Rust,
+    #'     except input and output labels such as `CP` in `y[CP]`, which keep their case.
     #'
     #' **Important:** All models must have `pri`, `eqn`, `out`, and `err` blocks.
     #'
@@ -253,13 +256,16 @@ PM_model <- R6::R6Class(
     #' where `i` is the compartment number,
     #'   - `x[i]` for the compartment amount, where `i` is the compartment number.
     #'   - `rateiv[j]` or `R[j]` for the infusion rate of input `j`, where `j` is
-    #' the input number in the data. An infusion may be a standalone additive term
+    #' the input label: a number such as `1` or a bare name such as `iv`. It is
+    #' matched exactly, including case, against the `input` column of the data,
+    #' and a name must not also be a parameter, covariate or variable. An infusion may be a standalone additive term
     #' or one exact product with a scale, such as `R[1] * iv_scale`. The scale is
     #' evaluated continuously in the differential equation.
     #'   - `B[j]` or `bolus[j]` for a bolus input. A bolus may be a standalone
     #' additive term or one exact product with a scale, such as `B[1] * v`.
     #' The scale is applied to the bolus dose and does not affect an infusion with
-    #' the same input number.
+    #' the same input label. For example, `B[oral]` is a bolus given with
+    #' `input = oral` in the data.
     #'
     #'     For example,
     #'     ```
@@ -283,7 +289,8 @@ PM_model <- R6::R6Class(
     #' The function must have no arguments,
     #' and the equations must be defined
     #' in R syntax The equations must be defined in the form of
-    #' `lag[i] = par`, where `lag[i]` is the lag for drug (input) `i` and
+    #' `lag[i] = par`, where `lag[i]` is the lag for input label `i` (a number,
+    #' or a name such as `lag[oral]`; see `eqn`) and
     #' `par` is the lag parameter used in the `pri` block.
     #'
     #' For example, if
@@ -298,7 +305,9 @@ PM_model <- R6::R6Class(
     #' but will only be available within the `lag` block.
     #' @param fa A function defining the bioavailability (fraction absorbed) equations,
     #' similar to `lag`. The `lag` and `fa` blocks also apply to analytical bolus
-    #' models; they are not valid for analytical infusion-only models.
+    #' models; they are not valid for analytical infusion-only models. Analytical
+    #' models have a single dose input, labelled `1`, so only `lag[1]` and `fa[1]`
+    #' apply to them.
     #'
     #' Effect functions for combination drug action are also available, anywhere an
     #' expression is allowed. They compute an effect from supplied coefficients and
@@ -348,9 +357,12 @@ PM_model <- R6::R6Class(
     #'
     #' Use the following notation in equations:
     #'
-    #' * `y[i]` for the predicted value, where `i` is the output equation number,
-    #' typically corresponding to an observation with `outeq = i` in the data, but not
-    #' always (see **Note** below).
+    #' * `y[i]` for the predicted value of output `i`. The label `i` is a number
+    #' such as `y[1]` or a bare name such as `y[cp]`, and it matches observations
+    #' with `outeq = i` in the data. Labels are matched exactly, including case,
+    #' so `y[cp]` does not match `outeq = CP`, and `y[1]` does not match
+    #' `outeq = 01`. A name must not also be a parameter, covariate or variable.
+    #' Not every output needs observations (see **Note** below).
     #' * `x[j]` for the compartment amount, where `j` is the compartment number.
     #'
     #' As with all function blocks, secondary equations are permitted,
@@ -368,6 +380,9 @@ PM_model <- R6::R6Class(
     #' ```
     #' This assumes `V`, `Vp`, and `Vm` are either primary parameters or defined in the
     #' `sec` block.
+    #'
+    #' Outputs can be named instead. With `y[cp] = x[1]/V`, the data use
+    #' `outeq = cp` and the error model is `proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")`.
     #'
     #' **Note** that as of Pmetrics 3.0.0, you can have more output equations
     #' than values for `outeq` in the data. This is not possible with prior
@@ -399,8 +414,8 @@ PM_model <- R6::R6Class(
     #' the model state, given the optimized parameter values. It's not required, but
     #' shown here for illustrative purposes.
     #'
-    #' @param err An unammed vector of error models for each of the output equations
-    #' with observations, i.e. those that have an `outeq` number associated with them in
+    #' @param err An unnamed list of error models, one for each output with
+    #' observations, i.e. each output label that appears in the `outeq` column of
     #' the data.
     #' Each error model is defined by the [proportional()] creator or
     #' the [additive()] creator, relative to the observation error.
@@ -417,9 +432,11 @@ PM_model <- R6::R6Class(
     #' This defines the first two output equations to have proportional error
     #' with initial values of 2 and 3, respectively, and the third output equation
     #' to have additive error with initial value of 1. Each output is measured by
-    #' a different assay with different error characteristics. Note that you must specify
-    #' which outeq corresponds to the values, with a default `outeq = 1`, which is not required
-    #' if there is only one output equation.
+    #' a different assay with different error characteristics. Each error model applies
+    #' to the output named by its `outeq`, not to its position in the list. `outeq`
+    #' defaults to `1`, so it can be left out only for an output labelled `1`. For a
+    #' named output, give the name, e.g. `proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")`
+    #' for `y[cp]`.
     #
     #' @param solver Optional ODE solver for user-defined ODE models.
     #' Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
@@ -484,6 +501,7 @@ PM_model <- R6::R6Class(
             self$arg_list <- x$arg_list
             self$model_list <- x$model_list
             self$dsl <- x$dsl
+            private$upgrade_legacy_labels(quiet = isTRUE(list(...)$quiet))
             return(invisible(self))
           }
 
@@ -804,6 +822,8 @@ PM_model <- R6::R6Class(
       self$model_list$type <- type
       # Labels are matched by exact name, so their case is kept.
       self$model_list$outputs <- outputs
+      # Marks a model built with exact INPUT/OUTEQ labels (Pmetrics >= 3.3).
+      self$model_list$label_scheme <- "exact"
 
 
       # Abort if errors
@@ -1077,6 +1097,8 @@ PM_model <- R6::R6Class(
                    quiet = FALSE) {
       msg <- NULL # status message at end of run
       run_error <- 0
+
+      private$upgrade_legacy_labels(quiet = quiet)
 
       path <- stringr::str_replace(path, "/$", "") # remove trailing /
 
@@ -1607,6 +1629,7 @@ PM_model <- R6::R6Class(
     #' @param quiet Logical, if TRUE, suppresses messages during simulation.
     #'
     sim = function(data, theta, quiet = FALSE) {
+      private$upgrade_legacy_labels(quiet = quiet)
       if (!inherits(data, "PM_data")) {
         cli::cli_abort(c("x" = "Data must be a PM_data object."))
       }
@@ -1874,6 +1897,92 @@ PM_model <- R6::R6Class(
     } # end copy
   ), # end public list
   private = list(
+    # Pmetrics 3.2 sent inputs and outputs to the backend with an `input_` or
+    # `outeq_` prefix (`input_1`, `outeq_1`), and stored that DSL with the
+    # model. Labels now match the data values directly, so a model saved by
+    # 3.2 would no longer match its data. Rewrite such a model in place.
+    upgrade_legacy_labels = function(quiet = FALSE) {
+      ml <- self$model_list
+      # Current models carry a marker; `input_1` is a valid label for them.
+      if (is.null(ml) || identical(ml$label_scheme, "exact")) {
+        return(invisible(FALSE))
+      }
+      legacy_re <- "^(input|outeq)_[0-9]+$"
+      changed <- FALSE
+
+      if (isTRUE(ml$from_dsl)) {
+        labels <- c(as.character(ml$outputs), as.character(ml$routes))
+        old <- unique(labels[grepl(legacy_re, labels)])
+        if (length(old) > 0) {
+          new <- sub("^(input|outeq)_", "", old)
+          clash <- intersect(new, setdiff(labels, old))
+          if (length(clash) > 0) {
+            cli::cli_abort(c(
+              "x" = "Cannot upgrade this model's {.code input_N}/{.code outeq_N} labels: {.val {clash}} is already used.",
+              "i" = "Rewrite the DSL with labels that match the data INPUT and OUTEQ values."
+            ))
+          }
+          relabel <- function(x) {
+            if (is.null(x)) {
+              return(x)
+            }
+            hit <- match(x, old)
+            x[!is.na(hit)] <- new[hit[!is.na(hit)]]
+            x
+          }
+          # Only the declared labels are rewritten, so a parameter or variable
+          # that happens to look like `input_1` is left alone.
+          dsl <- self$dsl
+          for (i in seq_along(old)) {
+            dsl <- gsub(paste0("\\b", old[i], "\\b"), new[i], dsl, perl = TRUE)
+          }
+          self$dsl <- dsl
+          ml$outputs <- relabel(ml$outputs)
+          ml$routes <- relabel(ml$routes)
+          ml$route_inputs <- lapply(ml$route_inputs, relabel)
+          relabel_err <- function(err) {
+            if (is.null(err)) {
+              return(err)
+            }
+            err <- lapply(err, function(e) {
+              if (inherits(e, "R6")) e <- e$clone()
+              if (!is.null(e$outeq)) e$outeq <- relabel(as.character(e$outeq))
+              e
+            })
+            if (!is.null(names(err))) names(err) <- relabel(names(err))
+            err
+          }
+          ml$err <- relabel_err(ml$err)
+          self$arg_list$err <- relabel_err(self$arg_list$err)
+          changed <- TRUE
+        }
+        ml$label_scheme <- "exact"
+        self$model_list <- ml
+      } else {
+        # Models defined in R are rendered from `arg_list`: render again, so
+        # the DSL and derived fields (e.g. `outputs`) follow the current rules.
+        changed <- !is.null(self$dsl) &&
+          grepl("\\b(input|outeq)_[0-9]+\\b", self$dsl, perl = TRUE)
+        upgrade_failed <- function(e) {
+          cli::cli_abort(
+            "This model was saved by an older Pmetrics and could not be upgraded. Please define it again.",
+            parent = e
+          )
+        }
+        fresh <- tryCatch(PM_model$new(self, compile = FALSE, quiet = TRUE), error = upgrade_failed)
+        self$model_list <- fresh$model_list
+        self$dsl <- NULL
+        tryCatch(self$compile(quiet = TRUE), error = upgrade_failed)
+      }
+
+      if (changed && !quiet) {
+        cli::cli_inform(c(
+          "i" = "Upgraded a model saved by an older Pmetrics: inputs and outputs now use the data labels directly ({.code input_1} -> {.code 1}).",
+          "i" = "Re-save the model to make this change permanent."
+        ))
+      }
+      invisible(changed)
+    },
     # Ask the backend to parse and analyze the rendered source. Diagnostics are
     # reported against the R statement that produced the offending line.
     validate_dsl = function(rendered) {
@@ -2006,7 +2115,8 @@ PM_model <- R6::R6Class(
           bolus = routes[route_kinds == "bolus"],
           infusion = routes[route_kinds == "infusion"]
         ),
-        from_dsl = TRUE
+        from_dsl = TRUE,
+        label_scheme = "exact"
       )
       self$dsl <- dsl
 

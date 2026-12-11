@@ -140,6 +140,23 @@ get_assignments <- function(fn, assign) {
   count_assignments(body_expr)
 }
 
+# Names the pharmsol DSL (0.31) reserves: its keywords and every built-in
+# function. A parameter, covariate or variable with one of these names is
+# rejected by the Rust compiler, so we catch it in R with a clearer message.
+pm_dsl_reserved_names <- function() {
+  c(
+    # keywords
+    "bioavailability", "carry_forward", "ddt", "lag", "linear", "locf",
+    "noise", "rate", "time",
+    # math functions
+    "abs", "ceil", "cos", "effect50", "exp", "floor", "ifelse", "ln", "log",
+    "log10", "log2", "logit", "max", "min", "pow", "round", "sigmoid", "sin",
+    "sqrt", "tan", "tanh",
+    # utility functions
+    "estimate_effect_2", "estimate_effect_3"
+  )
+}
+
 # Detect use of reserved engine names (e.g. `x`, `dx`, `b`, `rateiv`) as
 # user-defined variables in model blocks.
 reserved_name_conflicts <- function(blocks) {
@@ -153,7 +170,8 @@ reserved_name_conflicts <- function(blocks) {
     "r",
     "rateiv",
     "cov",
-    "y"
+    "y",
+    pm_dsl_reserved_names()
   )
 
   conflicts <- purrr::map(blocks, \(b) {

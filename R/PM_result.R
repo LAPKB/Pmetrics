@@ -74,7 +74,7 @@ PM_result <- R6::R6Class(
               cli::cli_abort(c("x" = "The object was saved in an older format. Please re-run the analysis."))
             } else {
               if (x == "model") {
-                args <- list(x = out[[x]], compile = FALSE)
+                args <- list(x = out[[x]], compile = FALSE, quiet = TRUE)
               } else {
                 args <- list(out[[x]], path = path, quiet = TRUE)
               }
