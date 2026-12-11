@@ -201,3 +201,37 @@ testthat::test_that("Analytical models reject route properties for other inputs"
     )
     testthat::expect_error(model_to_dsl(mod), "single dose input")
 })
+
+testthat::test_that("A named input can drive both a bolus and an infusion", {
+    # `b[tacrolimus]` and `rateiv[tacrolimus]` share one label, matched exactly
+    # against INPUT = "tacrolimus" in the data, and lag/fa apply to its bolus.
+    mod <- PM_model$new(
+        pri = list(ka = ab(0.1, 2), ke = ab(0.01, 1), v = ab(1, 100), tlag = ab(0, 1), f = ab(0.1, 1)),
+        eqn = function() {
+            dx[gut] <- -ka * x[gut] + b[tacrolimus]
+            dx[central] <- ka * x[gut] + rateiv[tacrolimus] - ke * x[central]
+        },
+        lag = function() lag[tacrolimus] <- tlag,
+        fa = function() fa[tacrolimus] <- f,
+        out = function() y[cp] <- x[central] / v,
+        err = list(proportional(2, c(0.1, 0.1, 0, 0), outeq = "cp")),
+        quiet = TRUE
+    )
+    testthat::expect_match(mod$dsl, "bolus(tacrolimus) * (f)", fixed = TRUE)
+    testthat::expect_match(mod$dsl, "infusion(tacrolimus)", fixed = TRUE)
+    testthat::expect_match(mod$dsl, "lag(tacrolimus) = tlag", fixed = TRUE)
+    route_inputs <- getFromNamespace("eqn_route_inputs", "Pmetrics")
+    testthat::expect_identical(route_inputs(mod$arg_list$eqn, "bolus"), "tacrolimus")
+    testthat::expect_identical(route_inputs(mod$arg_list$eqn, "infusion"), "tacrolimus")
+
+    data <- PM_data$new(data.frame(
+        id = "1", time = c(0, 12, 13, 24), evid = c(1L, 1L, 0L, 0L),
+        dose = c(5, 2, NA, NA), dur = c(0, 1, NA, NA),
+        input = c("tacrolimus", "tacrolimus", NA, NA), out = c(NA, NA, -1, -1),
+        outeq = c(NA, NA, "cp", "cp")
+    ), quiet = TRUE)
+    theta <- matrix(c(1, 0.2, 10, 0.5, 0.6), nrow = 1, dimnames = list(NULL, c("ka", "ke", "v", "tlag", "f")))
+    sim <- mod$sim(data, theta)
+    testthat::expect_identical(unique(sim$outeq), "cp")
+    testthat::expect_true(all(is.finite(sim$out) & sim$out > 0))
+})
