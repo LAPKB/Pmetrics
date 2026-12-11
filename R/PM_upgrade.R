@@ -85,6 +85,12 @@ PM_upgrade <- function(x, warn = TRUE) {
       return(rebuilt)
     }
 
+    # Simulation data store each output's position; map it to the model's
+    # output label before the columns become character.
+    if (inherits(value, "PM_sim_data")) {
+      return(pm_upgrade_sim_data(value))
+    }
+
     if (is.list(value) && !inherits(value, "R6")) {
       attributes_value <- attributes(value)
       value <- lapply(value, upgrade_value)

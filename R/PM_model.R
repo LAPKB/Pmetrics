@@ -1833,7 +1833,7 @@ PM_model <- R6::R6Class(
       # err
       err <- c(
         "\n  err = list(\n",
-        purrr::map_chr((arg_list$err), \(i) {
+        purrr::imap_chr(unname(arg_list$err), \(i, position) {
           sprintf(
             "    %s(%i, c(%.1f, %.1f, %.1f, %.1f)%s, outeq = %s)",
             i$type,
@@ -1843,7 +1843,7 @@ PM_model <- R6::R6Class(
             ifelse(length(i$coeff) >= 3, i$coeff[3], 0),
             ifelse(length(i$coeff) >= 4, i$coeff[4], 0),
             ifelse(i$fixed, ", fixed = TRUE", ""),
-            pm_err_label_code(i)
+            pm_err_label_code(i, position)
           )
         }) |> paste(collapse = ",\n"),
         "\n  )"
@@ -2044,23 +2044,29 @@ PM_model <- R6::R6Class(
       err_names <- names(err)
       has_err_names <- !is.null(err_names) && any(nzchar(err_names))
       if (has_err_names) {
-        if (any(!nzchar(err_names)) || anyDuplicated(tolower(err_names))) {
+        # Output labels are matched exactly, including case: `cp` and `CP`
+        # are different outputs.
+        if (any(!nzchar(err_names)) || anyDuplicated(err_names)) {
           cli::cli_abort("When named, every value in {.arg err} must have a unique output name.")
         }
-        output_names <- tolower(outputs)
-        normalized_err_names <- tolower(err_names)
-        missing_err <- outputs[!output_names %in% normalized_err_names]
-        extra_err <- err_names[!normalized_err_names %in% output_names]
+        missing_err <- outputs[!outputs %in% err_names]
+        extra_err <- err_names[!err_names %in% outputs]
         if (length(missing_err) > 0 || length(extra_err) > 0) {
-          cli::cli_abort("Names in {.arg err} must match the DSL outputs.")
+          cli::cli_abort(c(
+            "Names in {.arg err} must match the DSL outputs exactly, including case.",
+            "i" = "DSL outputs: {.val {outputs}}."
+          ))
         }
-        err <- err[match(output_names, normalized_err_names)]
+        err <- err[match(outputs, err_names)]
       } else {
-        err_outeqs <- tolower(pm_err_labels(err))
-        if (length(err) != length(outputs) || !setequal(err_outeqs, tolower(outputs))) {
-          cli::cli_abort("{.arg err} must define one error model for each DSL output.")
+        err_outeqs <- pm_err_labels(err)
+        if (length(err) != length(outputs) || anyDuplicated(err_outeqs) || !setequal(err_outeqs, outputs)) {
+          cli::cli_abort(c(
+            "{.arg err} must define one error model for each DSL output, matched exactly by {.arg outeq}.",
+            "i" = "DSL outputs: {.val {outputs}}."
+          ))
         }
-        err <- err[match(tolower(outputs), err_outeqs)]
+        err <- err[match(outputs, err_outeqs)]
       }
       for (i in seq_along(err)) err[[i]]$outeq <- outputs[[i]]
       names(err) <- outputs

@@ -190,7 +190,7 @@ PM_cycle <- R6::R6Class(
 
 
       cycle_data <- raw |>
-        pivot_longer(cols = ends_with(c(".mean", ".median", ".sd")) & !starts_with("gamlam")) |>
+        pivot_longer(cols = ends_with(c(".mean", ".median", ".sd")) & !starts_with("gamlam.")) |>
         separate_wider_delim(name, delim = ".", names = c("parameter", "statistic"))
 
       num_params <- nrow((config$parameters$parameters))
@@ -234,7 +234,7 @@ PM_cycle <- R6::R6Class(
         dplyr::filter(.data$outeq %in% observed_outeq) |>
         dplyr::select(outeq, type)
 
-      gamlam_cols <- grep("^gamlam", names(raw), value = TRUE)
+      gamlam_cols <- grep("^gamlam(\\.|$)", names(raw), value = TRUE)
       if (length(gamlam_cols) == 0) {
         gamlam <- tibble::tibble(
           cycle = numeric(),

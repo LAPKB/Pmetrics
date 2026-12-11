@@ -235,3 +235,48 @@ out(outeq_1) = central / v ~ continuous()
   expect_identical(model$dsl, dsl)
   expect_identical(PM_model$new(model, compile = FALSE)$model_list$outputs, "outeq_1")
 })
+
+testthat::test_that("DSL outputs that differ only in case keep their own error models", {
+  dsl <- "
+name = cased
+kind = ode
+params = k, v
+states = central
+outputs = cp, CP
+dx(central) = infusion(1) - k * central
+out(cp) = central / v ~ continuous()
+out(CP) = 2 * central / v ~ continuous()
+"
+  named <- PM_model$from_dsl(
+    dsl,
+    pri = list(k = ab(0.01, 2), v = ab(1, 100)),
+    err = list(CP = additive(2, c(0.2, 0, 0, 0)), cp = proportional(1, c(0.1, 0, 0, 0))),
+    quiet = TRUE
+  )
+  testthat::expect_identical(names(named$model_list$err), c("cp", "CP"))
+  testthat::expect_identical(named$model_list$err$cp$type, "proportional")
+  testthat::expect_identical(named$model_list$err$CP$type, "additive")
+
+  unnamed <- PM_model$from_dsl(
+    dsl,
+    pri = list(k = ab(0.01, 2), v = ab(1, 100)),
+    err = list(
+      additive(2, c(0.2, 0, 0, 0), outeq = "CP"),
+      proportional(1, c(0.1, 0, 0, 0), outeq = "cp")
+    ),
+    quiet = TRUE
+  )
+  testthat::expect_identical(unname(pm_err_labels(unnamed$model_list$err)), c("cp", "CP"))
+  testthat::expect_identical(unnamed$model_list$err[[2]]$type, "additive")
+
+  # A name that only matches by case is not the same output.
+  testthat::expect_error(
+    PM_model$from_dsl(
+      dsl,
+      pri = list(k = ab(0.01, 2), v = ab(1, 100)),
+      err = list(Cp = additive(2, c(0.2, 0, 0, 0)), cp = proportional(1, c(0.1, 0, 0, 0))),
+      quiet = TRUE
+    ),
+    "exactly"
+  )
+})

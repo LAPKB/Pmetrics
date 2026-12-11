@@ -1962,16 +1962,9 @@ plot.PM_data <- function(
 
   # ---- outeq group (drives SHAPE) -----------------------------------------
   if (length(outeq) > 1) {
-    if (is.null(out_names)) {
-      out_names <- paste0("Output ", outeq)
-    } else if (!is.null(names(out_names)) && all(outeq %in% names(out_names))) {
-      out_names <- unname(out_names[outeq])
-    } else if (length(out_names) != length(outeq)) {
-      cli::cli_abort(c(
-        "x" = "{.var out_names} must have one name per {.var outeq} label.",
-        "i" = "{.var outeq} is {.val {outeq}}; supply names in that order, or a vector named by output label."
-      ))
-    }
+    # Same rules as the population and posterior plots: a named vector must
+    # name every selected output; an unnamed one is matched by position.
+    out_names <- unname(pm_output_group_names(outeq, out_names))
     presub$outeq_group <- out_names[match(presub$outeq, outeq)]
   } else {
     presub$outeq_group <- ""
