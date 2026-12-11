@@ -20,7 +20,11 @@ pm_label_col <- function(x) {
   if (is.numeric(x) || is.logical(x)) {
     out <- rep(NA_character_, length(x))
     ok <- !is.na(x)
-    out[ok] <- format(as.numeric(x[ok]), trim = TRUE, scientific = FALSE, drop0trailing = TRUE)
+    # Each number on its own, with full precision, so 1.5 stays "1.5" and a
+    # long number is not rounded to a shared width.
+    out[ok] <- vapply(as.numeric(x[ok]), function(v) {
+      format(v, digits = 15, trim = TRUE, scientific = FALSE, drop0trailing = TRUE)
+    }, character(1))
     x <- out
   }
   x <- trimws(as.character(x))

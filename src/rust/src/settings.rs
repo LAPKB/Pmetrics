@@ -122,17 +122,10 @@ pub(crate) fn settings(
                 )
             })?
             .to_string();
-        // Resolve the label to the output name exactly as the model declares it.
-        // pharmsol matches error-model labels exactly, so a case-insensitive hit
-        // must be stored under the declared spelling.
+        // Labels are matched exactly, including case: `CP` is not output `cp`.
         let outeq = outputs
             .iter()
             .find(|output| output.as_str() == label)
-            .or_else(|| {
-                outputs
-                    .iter()
-                    .find(|output| output.eq_ignore_ascii_case(&label))
-            })
             .ok_or_else(|| {
                 anyhow!(
                     "error_models[{}].outeq is '{}', but the model declares outputs {:?}",

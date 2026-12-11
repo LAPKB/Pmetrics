@@ -41,12 +41,10 @@ write_settings_json <- function(path, param_ranges, error_models, outputs, algor
   for (i in seq_along(error_models)) {
     e <- error_models[[i]]
     label <- pm_err_label(e, i)
+    # Exact match, including case: `CP` is not output `cp`.
     oq <- match(label, outputs)
     if (is.na(oq)) {
-      oq <- match(tolower(label), tolower(outputs))
-    }
-    if (is.na(oq)) {
-      cli::cli_abort("Error model output {.val {label}} does not match any model output ({.val {outputs}}).")
+      cli::cli_abort("Error model output {.val {label}} does not match any model output ({.val {outputs}}). Labels are matched exactly, including case.")
     }
     coeff <- as.numeric(e$coeff)
     length(coeff) <- 4 # pad with NA if shorter; then replace NA with 0

@@ -13,7 +13,8 @@ testthat::test_that("Indices are labels: numbers, bare names and strings", {
     testthat::expect_null(pm_index_label(quote(i + 1)))
     # A label the DSL cannot declare is rejected.
     testthat::expect_error(pm_index_label("my label"), "cannot be used")
-    testthat::expect_null(pm_index_label(1.5))
+    # 1.5 is kept as "1.5" and rejected, never dropped or rounded.
+    testthat::expect_error(pm_index_label(1.5), "cannot be used")
 })
 
 testthat::test_that("Character labels in R models reach the DSL unchanged", {

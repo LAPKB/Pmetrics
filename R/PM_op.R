@@ -910,11 +910,12 @@ summary.PM_op <- function(
     cli::cli_abort(c("x" = "{.code object} must be a {.cls PM_op} or {.cls PM_op_data} object.", "i" = "See {.fn Pmetrics::summary.PM_op}."))
   }
 
-  outeq <- if (is.null(outeq)) {
-    pm_resolve_labels(NULL, object$outeq)
-  } else {
-    pm_label_col(outeq)[1]
-  }
+  # An unknown label is an error, not an empty summary.
+  outeq <- pm_resolve_labels(
+    if (is.null(outeq)) NULL else pm_label_col(outeq)[1],
+    object$outeq,
+    arg = "outeq"
+  )
   object <- object |> filter(outeq == !!outeq, pred.type == !!pred.type, icen == !!icen)
   if (all(is.na(object$obs))) {
     sumstat <- NA

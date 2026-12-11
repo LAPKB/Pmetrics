@@ -529,11 +529,12 @@ summary.PM_pop <- function(
     object <- object$data
   }
 
-  outeq <- if (is.null(outeq)) {
-    pm_resolve_labels(NULL, object$outeq)
-  } else {
-    pm_label_col(outeq)[1]
-  }
+  # An unknown label is an error, not an empty summary.
+  outeq <- pm_resolve_labels(
+    if (is.null(outeq)) NULL else pm_label_col(outeq)[1],
+    object$outeq,
+    arg = "outeq"
+  )
   object <- object |> filter(outeq == !!outeq, icen == !!icen)
   if (all(is.na(object$pred))) {
     result <- NA

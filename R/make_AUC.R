@@ -91,7 +91,7 @@ make_AUC <- function(
 
   if (length(data_class) > 0) { # there was a match
     data2 <- switch(data_class,
-      data$obs, # PM_sim_data
+      pm_upgrade_sim_data(data)$obs, # PM_sim_data (an older one gets labels)
       data$obs, # PM_sim
       data |> mutate(out = obs), # PM_op_data
       data$data |> mutate(out = obs), # PM_op

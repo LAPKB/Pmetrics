@@ -207,6 +207,7 @@ fn model_metadata(model_source: &str, solver: Nullable<String>) -> Result<List> 
         covariates = covariate_names,
         covariate_interpolation = covariate_interpolation,
         states = state_names,
+        state_slots = executor::state_slot_names(&model),
         routes = route_names,
         route_kinds = route_kinds,
         outputs = output_names,

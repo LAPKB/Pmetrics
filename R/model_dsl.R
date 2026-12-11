@@ -1159,9 +1159,10 @@ pm_valid_label <- function(x) {
 # The label written as the index of a `[` call, or NULL when the index is not a
 # literal label (for example `y[i + 1]`).
 pm_index_label <- function(idx) {
-  label <- if (is.numeric(idx) && length(idx) == 1 && is.finite(idx) &&
-    idx >= 0 && idx == round(idx)) {
-    format(as.integer(idx), scientific = FALSE)
+  # A number is written as given (1.5 stays "1.5") and then checked below,
+  # so a label the DSL cannot declare is reported instead of dropped.
+  label <- if (is.numeric(idx) && length(idx) == 1 && is.finite(idx)) {
+    pm_label_col(idx)
   } else if (is.symbol(idx)) {
     as.character(idx)
   } else if (is.character(idx) && length(idx) == 1) {
@@ -1251,9 +1252,10 @@ model_state_labels <- function(arg_list) {
     get_index_labels(arg_list$ini, "x"),
     get_index_labels(arg_list$out, "x")
   ))
+  # Labels are kept exactly as written: "01" and "1" are two compartments.
   numbered <- grepl("^[0-9]+$", labels)
-  nums <- unique(as.integer(labels[numbered]))
-  c(as.character(sort(nums)), labels[!numbered])
+  num <- labels[numbered]
+  c(num[order(as.numeric(num), num)], labels[!numbered])
 }
 
 # The DSL identifier of a state label. DSL states must be identifiers, so the
@@ -1261,7 +1263,7 @@ model_state_labels <- function(arg_list) {
 pm_state_ident <- function(label) {
   label <- as.character(label)
   numbered <- grepl("^[0-9]+$", label)
-  label[numbered] <- paste0("x", as.integer(label[numbered]))
+  label[numbered] <- paste0("x", label[numbered])
   label
 }
 
@@ -1393,7 +1395,9 @@ dsl_render <- function(model) {
     unlist(lapply(
       list(arg_list$sec, arg_list$eqn, arg_list$out, arg_list$ini, arg_list$lag, arg_list$fa),
       dsl_assigned_names
-    ))
+    )),
+    # Compartments are DSL identifiers too (`x[gut]` -> `gut`).
+    if (identical(type, "Analytical")) character(0) else pm_state_ident(model_state_labels(arg_list))
   ))
 
   # A bare label such as `y[cp]` must not reuse a variable name.

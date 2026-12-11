@@ -218,3 +218,34 @@ out(cp) = central / v ~ continuous()
   ps <- PM_sim$new(poppar = data.frame(ktr = 1, k = 0.2, v = 10), model = model, data = data, quiet = TRUE)
   testthat::expect_identical(unique(ps$data$amt$comp), c("transit[0]", "transit[1]", "central"))
 })
+
+testthat::test_that("old simulations map compartment positions to array slots", {
+  dsl <- "
+name = transit
+kind = ode
+params = ktr, k, v
+states = transit[2], central
+outputs = cp
+dx(transit[0]) = bolus(oral) - ktr * transit[0]
+dx(transit[1]) = ktr * transit[0] - ktr * transit[1]
+dx(central) = ktr * transit[1] - k * central
+out(cp) = central / v ~ continuous()
+"
+  model <- PM_model$from_dsl(
+    dsl,
+    pri = list(ktr = ab(0.1, 2), k = ab(0.01, 1), v = ab(1, 100)),
+    err = list(cp = proportional(1, c(0.1, 0, 0, 0))),
+    quiet = TRUE
+  )
+  testthat::expect_identical(model$model_list$states, c("transit[0]", "transit[1]", "central"))
+  data <- PM_data$new(data.frame(
+    id = "1", time = c(0, 1), evid = c(1L, 0L), dose = c(100, NA), dur = c(0, NA),
+    input = c("oral", NA), out = c(NA, -1), outeq = c(NA, "cp")
+  ), quiet = TRUE)
+  ps <- PM_sim$new(poppar = data.frame(ktr = 1, k = 0.2, v = 10), model = model, data = data, quiet = TRUE)
+  old <- ps$clone(deep = TRUE)
+  old$data$amt$comp <- match(old$data$amt$comp, model$model_list$states) + 0
+  old$data$model$model_list$label_scheme <- NULL
+  loaded <- PM_sim$new(old)
+  testthat::expect_identical(loaded$data$amt$comp, ps$data$amt$comp)
+})

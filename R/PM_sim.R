@@ -2764,33 +2764,39 @@ pm_upgrade_sim_data <- function(sim_data) {
       sim_data$model <- upgraded
     }
   }
-  # Older simulations stored each output as its 1-based position, not its
-  # label. Where the model names its outputs (e.g. `cp`), map the position
-  # back to that name; numbered outputs are already their own label.
-  if (is.data.frame(sim_data$obs) && is.numeric(sim_data$obs$outeq) &&
-    inherits(sim_data$model, "PM_model")) {
-    labels <- model_output_labels(sim_data$model)
-    pos <- sim_data$obs$outeq
-    in_range <- !is.na(pos) & pos >= 1 & pos <= length(labels) & pos == round(pos)
-    if (length(labels) > 0 && !identical(labels, as.character(seq_along(labels))) &&
-      all(in_range | is.na(pos))) {
-      outeq <- rep(NA_character_, length(pos))
-      outeq[in_range] <- labels[pos[in_range]]
-      sim_data$obs$outeq <- outeq
-    }
+  if (inherits(sim_data$template, "PM_data")) {
+    sim_data$template <- PM_upgrade(sim_data$template, warn = FALSE)
   }
-  # Compartments were stored as 1-based positions in the declared state order.
-  if (is.data.frame(sim_data$amt) && is.numeric(sim_data$amt$comp) &&
-    inherits(sim_data$model, "PM_model")) {
-    states <- as.character(sim_data$model$model_list$states)
-    pos <- sim_data$amt$comp
-    in_range <- !is.na(pos) & pos >= 1 & pos <= length(states) & pos == round(pos)
-    if (length(states) > 0 && !identical(states, as.character(seq_along(states))) &&
-      all(in_range | is.na(pos))) {
-      comp <- rep(NA_character_, length(pos))
-      comp[in_range] <- states[pos[in_range]]
-      sim_data$amt$comp <- comp
+  # Older simulations stored each output and compartment as its 1-based
+  # position. For a model defined in R the number is already the label
+  # (`y[2]` is output "2", `x[2]` compartment "2"), so it is only converted to
+  # text. A DSL model names them (`cp`, `central`), so the position is mapped
+  # back to the name, in the order the model declares them.
+  model <- sim_data$model
+  from_dsl <- inherits(model, "PM_model") && isTRUE(model$model_list$from_dsl)
+  map_positions <- function(pos, labels) {
+    in_range <- !is.na(pos) & pos >= 1 & pos <= length(labels) & pos == round(pos)
+    if (length(labels) == 0 || !all(in_range | is.na(pos))) {
+      return(NULL)
     }
+    out <- rep(NA_character_, length(pos))
+    out[in_range] <- labels[pos[in_range]]
+    out
+  }
+  if (from_dsl && is.data.frame(sim_data$obs) && is.numeric(sim_data$obs$outeq)) {
+    mapped <- map_positions(sim_data$obs$outeq, model_output_labels(model))
+    if (!is.null(mapped)) sim_data$obs$outeq <- mapped
+  }
+  if (from_dsl && is.data.frame(sim_data$amt) && is.numeric(sim_data$amt$comp)) {
+    # One label per state slot, so array states (`transit[0]`, ...) count
+    # every element.
+    slots <- tryCatch(
+      model_metadata(model$dsl, model$model_list$solver)$state_slots,
+      error = function(e) NULL
+    )
+    if (is.null(slots)) slots <- as.character(model$model_list$states)
+    mapped <- map_positions(sim_data$amt$comp, slots)
+    if (!is.null(mapped)) sim_data$amt$comp <- mapped
   }
   for (nm in names(sim_data)) {
     if (is.data.frame(sim_data[[nm]])) {

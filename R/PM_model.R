@@ -2136,7 +2136,9 @@ PM_model <- R6::R6Class(
         solver = if (is.null(solver)) NULL else tolower(solver),
         name = metadata$name,
         type = if (identical(kind, "ode")) "ODE" else "Analytical",
-        states = metadata$states,
+        # One label per state slot, as simulation output reports them (an
+        # array state `transit[2]` gives "transit[0]", "transit[1]").
+        states = if (!is.null(metadata$state_slots)) metadata$state_slots else metadata$states,
         outputs = outputs,
         routes = routes,
         route_kinds = route_kinds,
@@ -2449,16 +2451,17 @@ pm_err_label <- function(e, position) {
       "i" = "Set {.arg outeq} to the output label, for example {.code additive(1, c(0.1, 0.1, 0, 0), outeq = 1)}."
     ), call = NULL)
   }
-  if (is.numeric(oq)) {
-    return(format(as.integer(oq), scientific = FALSE))
-  }
-  trimws(as.character(oq))
+  # The label is written as given: 1 is "1", 1.5 is "1.5" (and matches no
+  # output unless one is declared that way); it is never rounded.
+  pm_label_col(oq)
 }
 
 # The `outeq = ...` argument that recreates an error model in R code.
 pm_err_label_code <- function(e, position = 1) {
   label <- pm_err_label(e, position)
-  if (grepl("^[0-9]+$", label)) label else sprintf("\"%s\"", label)
+  # A bare number only where R reads it back as the same label: "01" or a
+  # very long number must stay quoted.
+  if (grepl("^(0|[1-9][0-9]{0,14})$", label)) label else sprintf("\"%s\"", label)
 }
 
 # The error model as the plain list the Rust backend expects.

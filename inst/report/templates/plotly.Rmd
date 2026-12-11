@@ -60,26 +60,26 @@ template <- c(
   "##### Population {.tabset .tabset-pills}\n",
   "###### Median\n",
   "```{r op-pop-median-{{outeq_id}}, message = TRUE}\n",
-  "p <- res$op$plot(icen = 'median', pred.type = 'pop', outeq = '{{outeq}}',\n
+  "p <- res$op$plot(icen = 'median', pred.type = 'pop', outeq = outeqs[{{outeq_id}}],\n
   stats = list(x = 1, y = 0.1, font = list(size = 9)), print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "###### Mean\n",
   "```{r op-pop-mean-{{outeq_id}}, message = TRUE}\n",
-  "p <- res$op$plot(icen = 'mean', pred.type = 'pop', outeq = '{{outeq}}',\n
+  "p <- res$op$plot(icen = 'mean', pred.type = 'pop', outeq = outeqs[{{outeq_id}}],\n
   stats = list(x = 1, y = 0.1, font = list(size = 9)), print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "##### Posterior {.tabset .tabset-pills}\n",
   "###### Median\n",
   "```{r op-post-median-{{outeq_id}}, message = TRUE}\n",
-  "p <- res$op$plot(icen = 'median', pred.type = 'post', outeq = '{{outeq}}',\n
+  "p <- res$op$plot(icen = 'median', pred.type = 'post', outeq = outeqs[{{outeq_id}}],\n
   stats = list(x = 1, y = 0.1, font = list(size = 9)), print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "###### Mean\n",
   "```{r op-post-mean-{{outeq_id}}, message = TRUE}\n",
-  "p <- res$op$plot(icen = 'mean', pred.type = 'post', outeq = '{{outeq}}',\n
+  "p <- res$op$plot(icen = 'mean', pred.type = 'post', outeq = outeqs[{{outeq_id}}],\n
   stats = list(x = 1, y = 0.1, font = list(size = 9)), print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
@@ -142,23 +142,23 @@ template <- c(
   "###### Median\n",
   "```{r op-pop-median-pred-metrics-{{outeq_id}}, message = F}\n",
 
-  "metrics(icen = 'median', pred.type = 'pop', outeq = '{{outeq}}')\n",
+  "metrics(icen = 'median', pred.type = 'pop', outeq = outeqs[{{outeq_id}}])\n",
   "```\n",
   "###### Mean\n",
   "```{r op-pop-mean-pred-metrics-{{outeq_id}}, message = F}\n",
 
-  "metrics(icen = 'mean', pred.type = 'pop', outeq = '{{outeq}}')\n",
+  "metrics(icen = 'mean', pred.type = 'pop', outeq = outeqs[{{outeq_id}}])\n",
   "```\n",
   "##### Posterior {.tabset .tabset-pills}\n",
   "###### Median\n",
   "```{r op-post-median-pred-metrics-{{outeq_id}}, message = F}\n",
 
-  "metrics(icen = 'median', pred.type = 'post', outeq = '{{outeq}}')\n",
+  "metrics(icen = 'median', pred.type = 'post', outeq = outeqs[{{outeq_id}}])\n",
   "```\n",
   "###### Mean\n",
   "```{r op-post-mean-pred-metrics-{{outeq_id}}, message = F}\n",
 
-  "metrics(icen = 'mean', pred.type = 'post', outeq = '{{outeq}}')\n",
+  "metrics(icen = 'mean', pred.type = 'post', outeq = outeqs[{{outeq_id}}])\n",
   "```\n",
   "\n"
 )
@@ -204,26 +204,26 @@ template <- c(
   "###### Median\n",
   "```{r op-pop-median-pred-resid-{{outeq_id}}, message = F}\n",
 
-  "p <- res$op$plot(resid = T, icen = 'median', pred.type = 'pop', outeq = '{{outeq}}', print = FALSE)\n",
+  "p <- res$op$plot(resid = T, icen = 'median', pred.type = 'pop', outeq = outeqs[{{outeq_id}}], print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "###### Mean\n",
   "```{r op-pop-mean-pred-resid-{{outeq_id}}, message = F}\n",
 
-  "p <- res$op$plot(resid = T, icen = 'mean', pred.type = 'pop', outeq = '{{outeq}}', print = FALSE)\n",
+  "p <- res$op$plot(resid = T, icen = 'mean', pred.type = 'pop', outeq = outeqs[{{outeq_id}}], print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "##### Posterior {.tabset .tabset-pills}\n",
   "###### Median\n",
   "```{r op-post-median-pred-resid-{{outeq_id}}, message = F}\n",
 
-  "p <- res$op$plot(resid = T, icen = 'median', pred.type = 'post', outeq = '{{outeq}}', print = FALSE)\n",
+  "p <- res$op$plot(resid = T, icen = 'median', pred.type = 'post', outeq = outeqs[{{outeq_id}}], print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "###### Mean\n",
   "```{r op-post-mean-pred-resid-{{outeq_id}}, message = F}\n",
 
-  "p <- res$op$plot(resid = T, icen = 'mean', pred.type = 'post', outeq = '{{outeq}}', print = FALSE)\n",
+  "p <- res$op$plot(resid = T, icen = 'mean', pred.type = 'post', outeq = outeqs[{{outeq_id}}], print = FALSE)\n",
   "if (isTRUE(getOption('knitr.in.progress'))) click_plot(p, '#FF8D1EFF')\n",
   "```\n",
   "\n"

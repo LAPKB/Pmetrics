@@ -231,7 +231,9 @@ PM_opt <- R6::R6Class(
         # CASE 2 - PM_sim_data, simulation already done
       } else if (inherits(poppar, "PM_sim_data")) {
         case <- 2
-        simdata <- list(data = poppar) # construct a pseudo PM_sim object with the data in the $data field
+        # Wrap in a pseudo PM_sim; a saved older simulation gets its outputs
+        # mapped to labels first.
+        simdata <- list(data = pm_upgrade_sim_data(poppar))
         class(simdata) <- c("PM_sim", "list")
         popPoints <- simdata$data$parValues |>
           select(-nsim) |>
