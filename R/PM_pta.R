@@ -242,7 +242,18 @@ PM_pta <- R6::R6Class(
           simdata <- purrr::map(simdata$data, \(x) x$data) # extract data
         }
 
-        # nothing to do for dataType=3 already in right format
+        if (dataType == 3) { # list of simulations
+          if (length(simdata) > 0 && all(purrr::map_lgl(simdata, \(x) inherits(x, "PM_sim")))) {
+            simdata <- purrr::map(simdata, \(x) x$data$obs)
+          } else if (length(simdata) > 0 && all(purrr::map_lgl(simdata, \(x) inherits(x, "PM_sim_data")))) {
+            simdata <- purrr::map(simdata, \(x) x$obs)
+          } else if (length(simdata) == 0 || !all(purrr::map_lgl(simdata, \(x) is.data.frame(x) && all(c("time", "out", "outeq") %in% names(x))))) {
+            cli::cli_abort(c(
+              "x" = "A list for {.arg simdata} must contain only {.cls PM_sim} objects, {.cls PM_sim_data} objects, or data frames of simulated observations (with {.field time}, {.field out} and {.field outeq} columns).",
+              "i" = "Otherwise supply a {.cls PM_sim}, {.cls PM_sim_data}, {.cls PM_simlist}, {.cls PM_post}, {.cls PM_post_data}, {.cls PM_data}, or {.cls PM_data_data} object. See help for {.fn PM_pta}."
+            ))
+          }
+        }
 
         if (dataType == 4) { # character vector of simulator output files
           simfiles <- Sys.glob(simdata)
