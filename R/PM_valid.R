@@ -429,7 +429,8 @@ PM_valid <- R6::R6Class(
             tidyr::replace_na(dose, first_valid_dose)
           }) |>
           fill(everything(), .direction = "down") |>
-          ungroup()
+          ungroup() |>
+          select(-id) # id is only needed for grouping, not as a clustering feature
 
         data_sub_time <- data_sub |>
           filter(evid == 0) |>
@@ -927,6 +928,8 @@ PM_valid <- R6::R6Class(
       } else {
         limits <- NA
       }
+      # fixed simulation arguments override any duplicates passed in ... (e.g. quiet)
+      argsSIM[c("poppar", "data", "model", "quiet")] <- NULL
       argsSIM1 <- c(list(
         poppar = popparZero, data = medianData, model = result$model, nsim = 1,
         seed = runif(nsub, -100, 100),
@@ -1030,7 +1033,7 @@ PM_valid <- R6::R6Class(
         unlist()
 
       # make simulation number 1:nsim
-      simFull$data$obs$simnum <- as.numeric(sapply(strsplit(simFull$data$obs$id, "\\."), function(x) x[1]))
+      simFull$data$obs$simnum <- as.numeric(simFull$data$obs$nsim)
       # class(simFull) <- c("PMsim", "list")
 
       # NPDE -------------------------------------------------------------------
@@ -1042,12 +1045,13 @@ PM_valid <- R6::R6Class(
       # remove missing obs
       obs <- obs |> filter(out != -99)
 
+      # simulated observations are ordered by id, then nsim (replicate), then time;
+      # keep the simulated id and replicate number so they can be re-ordered for npde
       simobs <- simFull$data$obs
       # remove missing simulations
       simobs <- simobs |> filter(out != -99)
-      simobs$id <- rep(obs$id, times = nsim)
 
-      simobs <- simobs |> select(id, time, tad, out, outeq)
+      simobs <- simobs |> select(id, nsim, time, tad, out, outeq)
 
 
       # get number of outeq
@@ -1058,26 +1062,36 @@ PM_valid <- R6::R6Class(
       npdeTADStats <- vector("list", nout)
 
       prepare_npde_pair <- function(obs_df, sim_df) {
-        id_levels <- unique(obs_df$id)
+        id_levels <- unique(as.character(obs_df$id))
 
         obs_clean <- obs_df |>
           dplyr::mutate(
-            id = match(id, id_levels),
+            id = match(as.character(id), id_levels),
             time = suppressWarnings(as.numeric(time)),
             out = suppressWarnings(as.numeric(out))
           ) |>
           filter(!is.na(id), is.finite(time), is.finite(out)) |>
           arrange(id, time)
 
+        # npde expects nsim stacked copies of the observation data set,
+        # so order the simulations by replicate first, then id and time
         sim_clean <- sim_df |>
-          dplyr::filter(id %in% id_levels) |>
+          dplyr::mutate(id = match(as.character(id), id_levels)) |>
           dplyr::mutate(
-            id = match(id, id_levels),
             time = suppressWarnings(as.numeric(time)),
             out = suppressWarnings(as.numeric(out))
           ) |>
           dplyr::filter(!is.na(id), is.finite(time), is.finite(out)) |>
-          dplyr::arrange(id, time)
+          dplyr::arrange(nsim, id, time)
+
+        rep_sizes <- table(sim_clean$nsim)
+        if (nrow(obs_clean) == 0 || any(rep_sizes != nrow(obs_clean))) {
+          cli::cli_abort(c(
+            "x" = "Simulated replicates do not match the observations for NPDE.",
+            "i" = "Each replicate should have {nrow(obs_clean)} row{?s}, but sizes were {unique(rep_sizes)}."
+          ))
+        }
+        sim_clean <- sim_clean |> dplyr::select(id, time, out)
 
         list(obs = data.frame(obs_clean), sim = data.frame(sim_clean))
       }
@@ -1102,25 +1116,39 @@ PM_valid <- R6::R6Class(
           dplyr::select(id, time, out) |>
           dplyr::arrange(id, time)
         sim_sub <- simobs |>
-          dplyr::filter(outeq == thisout, id %in% obs_sub$id) |>
-          dplyr::select(id, time, out) |>
-          dplyr::arrange(id, time)
-        clean_pair <- prepare_npde_pair(obs_sub, sim_sub)
+          dplyr::filter(outeq == thisout) |>
+          dplyr::select(id, nsim, time, out)
+        clean_pair <- tryCatch(prepare_npde_pair(obs_sub, sim_sub), error = function(e) e)
+        if (inherits(clean_pair, "error")) {
+          npde[[thisout]] <- paste0("Unable to calculate NPDE for outeq ", thisout, ": ", conditionMessage(clean_pair))
+          npdeStats[[thisout]] <- character()
+          if (tad) {
+            npdeTAD[[thisout]] <- paste0("Unable to calculate NPDE with TAD for outeq ", thisout, ": ", conditionMessage(clean_pair))
+            npdeTADStats[[thisout]] <- character()
+          }
+          next
+        }
         obs_sub <- clean_pair$obs
         sim_sub <- clean_pair$sim
 
+        do_tad <- tad
         if (tad) {
           obs_sub2 <- obs |>
             dplyr::filter(outeq == thisout) |>
             dplyr::select(id, time = tad, out) |>
             dplyr::arrange(id, time)
           sim_sub2 <- simobs |>
-            dplyr::filter(outeq == thisout, id %in% obs_sub$id) |>
-            dplyr::select(id, time = tad, out) |>
-            dplyr::arrange(id, time)
-          clean_pair_tad <- prepare_npde_pair(obs_sub2, sim_sub2)
-          obs_sub2 <- clean_pair_tad$obs
-          sim_sub2 <- clean_pair_tad$sim
+            dplyr::filter(outeq == thisout) |>
+            dplyr::select(id, nsim, time = tad, out)
+          clean_pair_tad <- tryCatch(prepare_npde_pair(obs_sub2, sim_sub2), error = function(e) e)
+          if (inherits(clean_pair_tad, "error")) {
+            npdeTAD[[thisout]] <- paste0("Unable to calculate NPDE with TAD for outeq ", thisout, ": ", conditionMessage(clean_pair_tad))
+            npdeTADStats[[thisout]] <- character()
+            do_tad <- FALSE
+          } else {
+            obs_sub2 <- clean_pair_tad$obs
+            sim_sub2 <- clean_pair_tad$sim
+          }
         }
         # get NPDE decorr.method = "inverse",
 
@@ -1173,7 +1201,7 @@ PM_valid <- R6::R6Class(
         }
 
         # get NPDE for TAD
-        if (tad) {
+        if (do_tad) {
           npde_tad_run <- tryCatch(
             run_autonpde_silent(
               obs_sub2, sim_sub2,

@@ -1426,9 +1426,10 @@ writeErrorFile <- function(dat, err, legacy, wb, sheet) {
         col = .x, row = .y,
         comment = openxlsx::createComment(errorsTable$comment[10], author = "Pmetrics", visible = F)
       ))
-    } else if (thisErr$code == 12) {
+    } else if (thisErr$code == err$nonNum$code) {
       # special for non-numeric columns
       colIndex <- thisErr$row # because of the way the error is detected
+      colIndex <- if (is.na(suppressWarnings(as.numeric(colIndex)))) match(colIndex, names(dat)) else as.numeric(colIndex)
       # find the non-numeric cells in a column
       rowIndex2 <- which(sapply(dplyr::pull(dat, colIndex), is.char.num)) + 1 + legacy_offset
       # find the malformed NAs as a special case and remove them (separate error below)
@@ -1456,27 +1457,30 @@ writeErrorFile <- function(dat, err, legacy, wb, sheet) {
           )
         )
       }
-    } else if (thisErr$code == 14) {
+    } else if (thisErr$code == err$mal_NA$code) {
       # malformed NA
       colIndex <- thisErr$row # because of the way the error is detected
+      colIndex <- if (is.na(suppressWarnings(as.numeric(colIndex)))) match(colIndex, names(dat)) else as.numeric(colIndex)
       rowIndex3 <- stringr::str_count(dplyr::pull(dat, colIndex), "(?<!\\d)\\s*\\.+\\s*") |>
         map(~ which(.x == 1)) |>
         purrr::map_vec(~ length(.x) > 0) |>
         which() + 1 + legacy_offset
       # highlight them
-      openxlsx::addStyle(wb, sheet, errStyle3, rows = rowIndex3, cols = colIndex)
-      purrr::walk2(colIndex, rowIndex3, ~ openxlsx::writeComment(wb, sheet,
-        col = .x, row = .y,
-        comment = openxlsx::createComment(errorsTable$comment[15], author = "Pmetrics", visible = F)
-      ))
-      error_summary <- dplyr::bind_rows(
-        error_summary,
-        data.frame(
-          row = rowIndex3,
-          column = rep(colIndex, length(rowIndex3)),
-          code = 15
+      if (length(rowIndex3) > 0) {
+        openxlsx::addStyle(wb, sheet, errStyle3, rows = rowIndex3, cols = colIndex)
+        purrr::walk2(colIndex, rowIndex3, ~ openxlsx::writeComment(wb, sheet,
+          col = .x, row = .y,
+          comment = openxlsx::createComment(errorsTable$comment[15], author = "Pmetrics", visible = F)
+        ))
+        error_summary <- dplyr::bind_rows(
+          error_summary,
+          data.frame(
+            row = rowIndex3,
+            column = rep(colIndex, length(rowIndex3)),
+            code = 15
+          )
         )
-      )
+      }
     } else {
       # add the highlighting and comments for other errors
       rowIndex <- as.numeric(rowIndex) + 1 + legacy_offset
@@ -1492,11 +1496,11 @@ writeErrorFile <- function(dat, err, legacy, wb, sheet) {
     summarize(n_err = sum(n))
 
   openxlsx::addStyle(wb, sheet, errStyle4, rows = 1 + legacy_offset, cols = as.numeric(sum_errors$column))
-  comments <- purrr::map(1:nrow(sum_errors), ~ openxlsx::createComment(paste(
+  comments <- purrr::map(seq_len(nrow(sum_errors)), ~ openxlsx::createComment(paste(
     sum_errors$n_err[.x],
     ifelse(sum_errors$n_err[.x] > 1, "errors", "error")
   ), author = "Pmetrics", visible = F))
-  purrr::walk(1:nrow(sum_errors), ~ openxlsx::writeComment(wb, sheet, col = as.numeric(sum_errors$column[.x]), row = 1 + legacy_offset, comment = comments[[.x]]))
+  purrr::walk(seq_len(nrow(sum_errors)), ~ openxlsx::writeComment(wb, sheet, col = as.numeric(sum_errors$column[.x]), row = 1 + legacy_offset, comment = comments[[.x]]))
 
   # Writing out the header of the Pmetrics data file : version line....
   if (legacy) {

@@ -185,6 +185,8 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "m
     # then calculate time after dose and previous dose
     doseTime <- 0
     prevDose <- 0
+    mdata2$tad <- NA_real_
+    mdata2$prevDose <- NA_real_
     for (i in seq_len(nrow(mdata2))) {
       if (mdata2$evid[i] != 0) {
         doseTime <- mdata2$time[i]
@@ -253,6 +255,10 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = 1, icen = "m
     post4 <- post4[order(post4$id, post4$time, -post4$evid), ]
 
     # then calculate time after dose and previous dose
+    doseTime <- 0
+    prevDose <- 0
+    post4$tad <- NA_real_
+    post4$prevDose <- NA_real_
     for (i in seq_len(nrow(post4))) {
       if (post4$evid[i] != 0) {
         doseTime <- post4$time[i]
