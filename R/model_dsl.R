@@ -1526,6 +1526,16 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
     list(arg_list$sec, arg_list$out, arg_list$ini, arg_list$lag, arg_list$fa),
     dsl_assigned_names
   )))
+  # A model that declares a structure name while also declaring the library name
+  # it stands for has two candidates for one rate or volume (for example `kcp`
+  # in `out` and `k12` in `pri`); refuse rather than pick one silently.
+  clash <- names(param_aliases) %in% declared & unname(param_aliases) %in% declared
+  if (any(clash)) {
+    cli::cli_abort(c(
+      "x" = "The {.val {tem_name}} template uses {.code {unname(param_aliases)[clash]}}, which the analytical solver names {.code {names(param_aliases)[clash]}}; the model declares both.",
+      "i" = "Rename {.code {names(param_aliases)[clash]}} in the model."
+    ))
+  }
   param_aliases <- param_aliases[!names(param_aliases) %in% declared]
   if (length(param_aliases) > 0) {
     alias_lines <- paste0(names(param_aliases), " = ", unname(param_aliases))

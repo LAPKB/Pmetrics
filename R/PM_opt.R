@@ -132,7 +132,9 @@ PM_opt <- R6::R6Class(
     #' You can also pass `include` and `exclude` to limit the subjects used in
     #' `data`. This will work whether `usePost` is `TRUE` or `FALSE`.
     #' Note that the following arguments to [PM_sim]$new cannot be modified.
-    #' * `nsim` is zero
+    #' * `nsim` is zero, except when `poppar` is a list of weights, means and
+    #' covariance. Then `nsim` parameter sets are drawn from that prior and
+    #' each is given equal probability; `nsim` defaults to 100 and can be passed here.
     #' * `outname` is "MMsim"
     #' * `combine` is `TRUE`
     initialize = function(
@@ -315,12 +317,21 @@ PM_opt <- R6::R6Class(
       }
 
       if (case > 2) { # do not need to simulate for case 1 or 2
+        # Cases 3-5 simulate each support point once (nsim = 0). A list of
+        # weights, means and covariance (case 6) has no support points, so
+        # parameter sets are drawn from it: `nsim` of them, 100 by default.
+        sim_nsim <- if (case == 6) {
+          if (is.null(arglist$nsim)) 100 else arglist$nsim
+        } else {
+          0
+        }
+        arglist$nsim <- NULL
 
         simdata <- do.call(PM_sim$new, (c(
           list(
             poppar = poppar,
             model = model,
-            data = data, nsim = 0,
+            data = data, nsim = sim_nsim,
             predInt = predInt
           ),
           arglist # the other args
@@ -370,7 +381,8 @@ PM_opt <- R6::R6Class(
         Mu <- t(matrix(obs$out, nrow = nsubs, byrow = T))
 
         # pH is the vector of probabilities of each population point
-        pH <- as.data.frame(popPoints)[, ncol(popPoints)]
+        popPoints <- as.data.frame(popPoints)
+        pH <- if ("prob" %in% names(popPoints)) popPoints$prob else popPoints[, ncol(popPoints)]
         # replicate pH and normalize based on number of simulation templates
         ntemp <- nsubs / nrow(popPoints)
         pH <- rep(pH, ntemp)

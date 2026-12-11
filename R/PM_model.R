@@ -1154,19 +1154,6 @@ PM_model <- R6::R6Class(
 
       #### checks
 
-      # inputs, route kinds, outputs and covariates against the model
-      if (run_error == 0) {
-        model_info <- pm_model_info(self)
-        data_problems <- c(
-          pm_data_route_problems(self, data$standard_data, model_info),
-          pm_data_covariate_problems(self, data$standard_data, model_info)
-        )
-        if (length(data_problems) > 0) {
-          msg <- c(msg, data_problems)
-          run_error <- run_error + length(data_problems)
-        }
-      }
-
       # cycles
       # if programmer is a crazy Norwegian....
       if (cycles < 0) {
@@ -1223,6 +1210,20 @@ PM_model <- R6::R6Class(
         run_error <- run_error + 1
       }
 
+      # inputs, route kinds, outputs and covariates against the model, for the
+      # subjects that will be fitted (excluded subjects never reach the backend)
+      if (run_error == 0) {
+        model_info <- pm_model_info(self)
+        data_problems <- c(
+          pm_data_route_problems(self, data_filtered, model_info),
+          pm_data_covariate_problems(self, data_filtered, model_info)
+        )
+        if (length(data_problems) > 0) {
+          msg <- c(msg, data_problems)
+          run_error <- run_error + length(data_problems)
+        }
+      }
+
       prior_dir <- NULL
 
       make_prior_file <- function() {
@@ -1246,10 +1247,6 @@ PM_model <- R6::R6Class(
 
         prior_names_raw <- names(prior_df)
         prior_names <- tolower(prior_names_raw)
-        # match case-insensitively, but write the names exactly as the model
-        # declares them (DSL parameter names are case-sensitive)
-        current_exact <- current_parameters
-        current_parameters <- tolower(current_parameters)
 
         prob_idx <- which(prior_names == "prob")
         if (length(prob_idx) > 1) {
@@ -1265,7 +1262,7 @@ PM_model <- R6::R6Class(
           seq_along(prior_names)
         }
 
-        prior_parameters <- prior_names[param_idx]
+        prior_parameters <- prior_names_raw[param_idx]
 
         if (length(prior_parameters) != length(current_parameters)) {
           return(list(
@@ -1276,53 +1273,41 @@ PM_model <- R6::R6Class(
           ))
         }
 
-        prior_only <- setdiff(prior_parameters, current_parameters)
-        current_only <- setdiff(current_parameters, prior_parameters)
-
-        note <- NULL
-
-        if (length(prior_only) > 0 || length(current_only) > 0) {
-          if (length(prior_only) == length(current_only)) {
-            rename_map <- stats::setNames(current_only, prior_only)
-            mapped_parameters <- purrr::map_chr(prior_parameters, \(p) {
-              if (p %in% names(rename_map)) {
-                rename_map[[p]]
-              } else {
-                p
-              }
-            })
-
-            if (!setequal(mapped_parameters, current_parameters)) {
-              return(list(
-                ok = FALSE,
-                error = "{.arg prior} parameter columns do not match the current {.code pri} parameters."
-              ))
-            }
-
-            names(prior_df)[param_idx] <- mapped_parameters
-            note <- "Prior parameter names were substituted to match the current {.code pri} block."
-          } else {
-            return(list(
-              ok = FALSE,
-              error = "{.arg prior} parameter columns do not match the current {.code pri} parameters."
-            ))
-          }
-        }
-
-        ordered_idx <- match(current_parameters, tolower(names(prior_df)))
-        if (any(is.na(ordered_idx))) {
+        if (anyDuplicated(prior_parameters) > 0) {
           return(list(
             ok = FALSE,
-            error = "{.arg prior} could not be aligned to current {.code pri} parameter names."
+            error = "{.arg prior} has duplicated parameter columns."
           ))
         }
 
+        # DSL parameter names are case-sensitive (`K` and `k` can both be
+        # parameters), so match exact names first. A remaining column matches
+        # case-insensitively only when exactly one remaining parameter fits.
+        target <- match(prior_parameters, current_parameters)
+        for (i in which(is.na(target))) {
+          free <- setdiff(seq_along(current_parameters), target)
+          hit <- free[tolower(current_parameters[free]) == tolower(prior_parameters[i])]
+          prior_hits <- sum(tolower(prior_parameters[is.na(target)]) == tolower(prior_parameters[i]))
+          if (length(hit) == 1 && prior_hits == 1) {
+            target[i] <- hit
+          }
+        }
+
+        note <- NULL
+        unmatched <- which(is.na(target))
+        if (length(unmatched) > 0) {
+          # substitute the remaining names in order
+          target[unmatched] <- setdiff(seq_along(current_parameters), target)
+          note <- "Prior parameter names were substituted to match the current {.code pri} block."
+        }
+
+        ordered_idx <- param_idx[match(seq_along(current_parameters), target)]
         if (length(prob_idx) == 1) {
           ordered_idx <- c(ordered_idx, prob_idx)
         }
 
         prior_df <- prior_df[, ordered_idx, drop = FALSE]
-        names(prior_df)[seq_along(current_parameters)] <- current_exact
+        names(prior_df)[seq_along(current_parameters)] <- current_parameters
         utils::write.csv(prior_df, file, row.names = FALSE)
 
         list(ok = TRUE, prior = "prior.csv", prior_dir = dirname(file), note = note)

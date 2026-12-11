@@ -242,6 +242,21 @@ test_that("PM_opt works with data-frame poppar and auc/max/min weights (#38)", {
     expect_s3_class(o2, "PM_opt")
   }
 
+  # the probability column is found by name, wherever it is
+  o3 <- quietly(PM_opt$new(pts[, c(4, 1:3)], model = mod, data = d, nsamp = 1))
+  expect_equal(o3$sampleTime, o1$sampleTime)
+  expect_equal(o3$bayesRisk, o1$bayesRisk)
+
+  # a list of weights, means and covariance is sampled (nsim, 100 by default)
+  prior <- list(
+    wt = 1, mean = list(ka = 1, ke = 0.2, v = 10),
+    cov = diag(c(0.01, 0.001, 1))
+  )
+  set.seed(1)
+  o4 <- quietly(PM_opt$new(prior, model = mod, data = d, nsamp = 1, nsim = 20))
+  expect_s3_class(o4, "PM_opt")
+  expect_true(is.finite(o4$bayesRisk))
+
   # underlying errors are kept as the parent error
   err <- tryCatch(PM_opt$new(pts, model = mod, data = d, nsamp = 1, weight = list(auc = 2)), error = function(e) e)
   expect_s3_class(err, "error")
@@ -272,6 +287,18 @@ test_that("PM_pta accepts a plain list of PM_sim objects and rejects other lists
   expect_s3_class(pta, "PM_pta")
   pta2 <- quietly(PM_pta$new(list(s, s), target = 1, target_type = "max", success = 1))
   expect_s3_class(pta2, "PM_pta")
+
+  # each template of a simulation in the list is its own regimen
+  d2 <- PM_data$new(data.frame(
+    id = rep(1:2, each = 3), time = rep(c(0, 1, 2), 2), dur = rep(c(1, NA, NA), 2),
+    dose = c(100, NA, NA, 1000, NA, NA), input = rep(c(1, NA, NA), 2),
+    out = rep(c(NA, -1, -1), 2), outeq = rep(c(NA, 1, 1), 2)
+  ), quiet = TRUE)
+  s2 <- quietly(PM_sim$new(poppar = data.frame(ke = c(0.2, 0.3), v = c(10, 12)), model = mod, data = d2, quiet = TRUE))
+  single <- quietly(PM_pta$new(s2, target = 20, target_type = "max", success = 1))
+  listed <- quietly(PM_pta$new(list(s2), target = 20, target_type = "max", success = 1))
+  expect_equal(listed$data$data$prop_success, single$data$data$prop_success)
+  expect_equal(length(unique(listed$data$data$reg_num)), 2)
 
   expect_error(
     PM_pta$new(list(1, "a"), target = 1, target_type = "max", success = 1),

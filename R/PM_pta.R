@@ -243,10 +243,20 @@ PM_pta <- R6::R6Class(
         }
 
         if (dataType == 3) { # list of simulations
+          # Each simulation may hold several templates (ids) that reuse the
+          # same `nsim` values; like a single PM_sim, each template is a
+          # separate regimen.
+          split_templates <- function(obs) {
+            if (!"id" %in% names(obs) || length(unique(obs$id)) <= 1) {
+              return(list(obs))
+            }
+            obs <- obs |> mutate(.tid = dplyr::dense_rank(id))
+            unname(split(obs |> select(-.tid), obs$.tid))
+          }
           if (length(simdata) > 0 && all(purrr::map_lgl(simdata, \(x) inherits(x, "PM_sim")))) {
-            simdata <- purrr::map(simdata, \(x) x$data$obs)
+            simdata <- purrr::map(simdata, \(x) split_templates(x$data$obs)) |> purrr::list_flatten()
           } else if (length(simdata) > 0 && all(purrr::map_lgl(simdata, \(x) inherits(x, "PM_sim_data")))) {
-            simdata <- purrr::map(simdata, \(x) x$obs)
+            simdata <- purrr::map(simdata, \(x) split_templates(x$obs)) |> purrr::list_flatten()
           } else if (length(simdata) == 0 || !all(purrr::map_lgl(simdata, \(x) is.data.frame(x) && all(c("time", "out", "outeq") %in% names(x))))) {
             cli::cli_abort(c(
               "x" = "A list for {.arg simdata} must contain only {.cls PM_sim} objects, {.cls PM_sim_data} objects, or data frames of simulated observations (with {.field time}, {.field out} and {.field outeq} columns).",

@@ -410,3 +410,63 @@ test_that("map() accepts a PM_result prior", {
     }
   ))
 })
+
+test_that("fit(prior =) matches parameters whose names differ only by case exactly", {
+  dsl <- paste0(
+    "\nname = m\nkind = ode\nparams = K, k\n",
+    "states = central\noutputs = cp\n",
+    "dx(central) = infusion(iv) - k * central\n",
+    "out(cp) = central / K\n"
+  )
+  m <- PM_model$from_dsl(dsl,
+    pri = list(K = ab(1, 100), k = ab(0.01, 1)),
+    err = list(cp = additive(0, c(1, 0, 0, 0))), quiet = TRUE
+  )
+  prior <- data.frame(k = c(0.2, 0.3), K = c(10, 20), prob = c(0.5, 0.5))
+  r <- suppressWarnings(m$fit(
+    data = iv_data(), path = tempfile(), cycles = 0, prior = prior,
+    report = "none", quiet = TRUE
+  ))
+  pts <- as.data.frame(r$final$popPoints)
+  expect_equal(sort(pts$K), c(10, 20))
+  expect_equal(sort(pts$k), c(0.2, 0.3))
+})
+
+test_that("fit() checks only the subjects left by include/exclude", {
+  m <- r_model_1cmt()
+  df <- data.frame(
+    id = rep(1:2, each = 3), time = rep(c(0, 1, 2), 2), evid = rep(c(1, 0, 0), 2),
+    dose = rep(c(100, NA, NA), 2), dur = 0, input = rep(c(1, NA, NA), 2),
+    out = c(NA, 5, 3, NA, 5, 3), outeq = c(NA, 1, 1, NA, 2, 2)
+  )
+  dat <- PM_data$new(df, quiet = TRUE)
+  expect_error(tiny_fit(m, dat), "OUTEQ|output")
+  r <- tiny_fit(m, dat, include = 1)
+  expect_s3_class(r, "PM_result")
+})
+
+test_that("compartment amounts keep observations of every occasion", {
+  m <- r_model_1cmt()
+  df <- data.frame(
+    id = 1, time = c(0, 1, 0, 1), evid = c(1, 0, 4, 0), dose = c(100, NA, 200, NA),
+    dur = 0, input = c(1, NA, 1, NA), out = -1, outeq = c(NA, 1, NA, 1)
+  )
+  s <- PM_sim$new(
+    poppar = data.frame(ke = 0.2, v = 10), model = m,
+    data = PM_data$new(df, quiet = TRUE), quiet = TRUE
+  )
+  amt <- s$data$amt
+  expect_equal(nrow(amt), 2)
+  expect_equal(sort(amt$out), sort(c(100, 200) * exp(-0.2)), tolerance = 1e-3)
+})
+
+test_that("the predInt grid covers model outputs the template does not observe", {
+  df <- data.frame(id = 1, time = c(0, 2, 4), dur = c(0, NA, NA), dose = c(100, NA, NA), input = c(1, NA, NA), out = c(NA, -1, -1), outeq = c(NA, 1, 1))
+  s <- PM_sim$new(
+    poppar = data.frame(ka = 1, ke = 0.2, v = 10), model = two_output_model(),
+    data = PM_data$new(df, quiet = TRUE), quiet = TRUE, predInt = 1
+  )
+  times <- split(s$data$obs$time, s$data$obs$outeq)
+  expect_equal(sort(times[["1"]]), 1:4)
+  expect_equal(sort(times[["2"]]), 1:4)
+})

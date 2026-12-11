@@ -293,3 +293,21 @@ test_that("a route divided by a scale is translated", {
   )
   expect_equal(mb$sim(one_dose(), th, quiet = TRUE)$out[1], 10 * exp(-0.3), tolerance = 1e-4)
 })
+
+test_that("a structure name declared next to the library name it aliases is rejected", {
+  # `kcp` used only in `out` must not replace the template's `k12`
+  expect_error(
+    PM_model$new(
+      pri = list(ke = ab(0, 5), k12 = ab(0, 5), k21 = ab(0, 5), v = ab(1, 100)),
+      eqn = function() {
+        two_comp_iv
+      },
+      out = function() {
+        kcp <- 3
+        y[1] <- x[1] / v + kcp
+      },
+      err = err1(), quiet = TRUE
+    ),
+    "declares both"
+  )
+})

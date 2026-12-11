@@ -1388,7 +1388,7 @@ PM_sim <- R6::R6Class(
         # PRED INT ----------------------------------------------------------------
         
         template <- if (!all(is.null(predInt))) {
-          private$makePredInt(template, predInt)
+          private$makePredInt(template, predInt, model_output_labels(model))
         }
         
         # CALL SIMULATOR ----------------------------------------------------------------
@@ -1654,10 +1654,12 @@ PM_sim <- R6::R6Class(
         obs <- sim_res |> filter(comp == min(comp, na.rm = TRUE)) |> # obs are duplicated in every compartment
         select(id, nsim, time, out, outeq)
         
-        # amounts are reported once per output; keep one row per compartment
+        # Amounts are reported once per output: keep one row per compartment
+        # and time within an occasion. A subject's clock can restart (EVID 4),
+        # so the same time can recur in another occasion with other amounts.
         amt <- sim_res |>
-        select(id, nsim, time, out = amt, comp) |>
-        dplyr::distinct(id, nsim, time, comp, .keep_all = TRUE)
+        dplyr::distinct(dplyr::across(dplyr::any_of(c("id", "nsim", "occasion", "time", "comp"))), .keep_all = TRUE) |>
+        select(id, nsim, time, out = amt, comp)
         
         # add output noise if specified
         if (!all(is.null(noise2))) {
@@ -1839,13 +1841,20 @@ PM_sim <- R6::R6Class(
         return(template)
       }, # end makeNoise function
       
-      makePredInt = function(template, predInt) {
+      makePredInt = function(template, predInt, model_outputs = NULL) {
         predTimes <- NA
-        # outputs to predict: 1..max for numeric OUTEQ, else the labels used
+        # Outputs to predict: every output the model declares, written as the
+        # template writes them (`outeq_1` is OUTEQ 1 in numeric data).
         outeq_num <- suppressWarnings(as.numeric(template$outeq))
-        if (all(is.na(template$outeq))) {
+        numeric_outeq <- all(is.na(template$outeq) | !is.na(outeq_num))
+        if (!is.null(model_outputs) && length(model_outputs) > 0) {
+          outputs <- as.character(model_outputs)
+          if (numeric_outeq && all(grepl("^outeq_[0-9]+$", outputs))) {
+            outputs <- as.numeric(sub("^outeq_", "", outputs))
+          }
+        } else if (all(is.na(template$outeq))) {
           outputs <- 1
-        } else if (all(is.na(template$outeq) | !is.na(outeq_num))) {
+        } else if (numeric_outeq) {
           outputs <- seq_len(max(outeq_num, na.rm = TRUE))
         } else {
           outputs <- unique(as.character(template$outeq[!is.na(template$outeq)]))
@@ -1892,7 +1901,7 @@ PM_sim <- R6::R6Class(
           group_map(~ {
             # per output, skip only the times already observed for that output
             purrr::map(outputs, \(o) {
-              observed <- .x$time[.x$evid == 0 & !is.na(.x$outeq) & as.character(.x$outeq) == as.character(o)]
+              observed <- .x$time[.x$evid == 0 & !is.na(.x$outeq) & pm_output_label(.x$outeq) == pm_output_label(o)]
               theseTimes <- predTimes[!predTimes %in% observed]
               if (length(theseTimes) == 0) {
                 return(NULL)
