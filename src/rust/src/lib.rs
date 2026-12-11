@@ -127,7 +127,11 @@ pub fn fit(
     quiet_panics();
     RFormatLayer::reset_global_timer();
     setup_logs()?;
-    println!("Initializing model fit...");
+    let progress = settings::show_progress_list(&params);
+    logs::set_quiet(!progress);
+    if progress {
+        println!("Initializing model fit...");
+    }
     validate_data_path(data)?;
     let data = read_data(data)?;
     let solver = solver.into_option();

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -8,6 +9,15 @@ use tracing::Level;
 use tracing_subscriber::fmt::time::FormatTime;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::Layer;
+
+// When set, INFO and WARN events are not printed (fit(quiet = TRUE)). The
+// tracing subscriber is installed once per session, so quietness is a runtime
+// flag checked for every event rather than a property of the subscriber.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
+pub fn set_quiet(quiet: bool) {
+    QUIET.store(quiet, Ordering::Relaxed);
+}
 
 // Global timer that can be reset
 static GLOBAL_TIMER: OnceLock<Arc<Mutex<Instant>>> = OnceLock::new();
@@ -83,6 +93,9 @@ where
         // Format the event
         let metadata = event.metadata();
         let level = metadata.level();
+        if QUIET.load(Ordering::Relaxed) && *level != Level::ERROR {
+            return;
+        }
 
         // Create a visitor to extract field values
         let mut visitor = FieldVisitor::default();

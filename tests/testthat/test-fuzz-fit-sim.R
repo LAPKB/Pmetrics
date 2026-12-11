@@ -69,9 +69,7 @@ test_that("fuzz 19: upper-case DSL covariates are rejected in sim and fit with a
   d <- iv_data(WT = 70, crcl = 100)
   expect_error(m$sim(d, matrix(c(0.3, 10), 1), quiet = TRUE), "lower case")
 
-  msgs <- capture_messages(r <- m$fit(data = d, path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE))
-  expect_null(r)
-  msgs <- paste(msgs, collapse = "\n")
+  msgs <- conditionMessage(expect_error(m$fit(data = d, path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE)))
   expect_match(msgs, "lower case")
   # crcl is present, so it must not be reported as missing
   expect_false(grepl("crcl.*missing from the data", msgs))
@@ -82,9 +80,7 @@ test_that("fuzz 19: the missing-covariate message names only the missing covaria
     cov = list(wt = interp(), crcl = interp()),
     eqn = function() { dx[1] <- b[1] - ke * crcl / 100 * wt / 70 * x[1] }
   )
-  msgs <- capture_messages(r <- m$fit(data = num_data(crcl = 100), path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE))
-  msgs <- paste(msgs, collapse = "\n")
-  expect_null(r)
+  msgs <- conditionMessage(expect_error(m$fit(data = num_data(crcl = 100), path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE)))
   expect_match(msgs, "wt")
   expect_false(grepl("crcl", msgs))
   expect_error(m$sim(num_data(crcl = 100), matrix(c(0.3, 10), 1), quiet = TRUE), "missing from the data")
@@ -163,9 +159,7 @@ test_that("fuzz 22: fit(prior =) accepts a PM_result, PM_final and a data frame"
   r4 <- suppressWarnings(m$fit(data = dat, path = tempfile(), cycles = 0, prior = as.data.frame(r1$final$popPoints), report = "none", quiet = TRUE))
   expect_equal(nrow(r4$final$popPoints), n1)
 
-  msgs <- capture_messages(r5 <- m$fit(data = dat, path = tempfile(), cycles = 1, prior = list(1, 2), report = "none", quiet = TRUE))
-  expect_null(r5)
-  expect_match(paste(msgs, collapse = "\n"), "prior")
+  expect_error(m$fit(data = dat, path = tempfile(), cycles = 1, prior = list(1, 2), report = "none", quiet = TRUE), "prior")
 })
 
 # 24 / 36 -------------------------------------------------------------------
@@ -256,9 +250,7 @@ test_that("fuzz 27: dose rows without INPUT and observations without OUTEQ give 
   th <- matrix(c(0.1, 10), 1, dimnames = list(NULL, c("ke", "v")))
   d <- num_data(input = c(NA, NA, NA))
   expect_error(m$sim(d, th), "without an")
-  msgs <- capture_messages(r <- m$fit(data = d, path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE))
-  expect_null(r)
-  expect_match(paste(msgs, collapse = "\n"), "without an")
+  expect_error(m$fit(data = d, path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE), "without an")
   expect_error(m$sim(num_data(outeq = c(NA, NA, 1)), th), "OUTEQ")
 })
 
@@ -287,9 +279,7 @@ out(cp) = central / v
     input = c("iv", NA, NA), out = c(NA, 8, 6), outeq = c(NA, "cp", "cp")
   ), quiet = TRUE)
   expect_error(ma$sim(d_bolus, matrix(c(0.3, 10), 1)), "Bolus input")
-  msgs <- capture_messages(r <- tiny_fit(ma, d_bolus))
-  expect_null(r)
-  expect_match(paste(msgs, collapse = "\n"), "Bolus input")
+  expect_error(tiny_fit(ma, d_bolus), "Bolus input")
 })
 
 # 30 ------------------------------------------------------------------------
@@ -384,4 +374,38 @@ test_that("fuzz 57: idelta predictions run to the last observation when tad = 0"
   times <- sort(unique(r$pop$data$time))
   expect_true(all(c(0.5, 3.5, 7.5) %in% times))
   expect_true(max(times) <= 8 + 1e-8)
+})
+
+test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {
+  # The progress bar is written by Rust straight to the process stdout, so the
+  # fit runs in a child R process and everything it prints is inspected.
+  skip_if_not(nzchar(Sys.which("Rscript")))
+  script <- tempfile(fileext = ".R")
+  writeLines(c(
+    sprintf(".libPaths(c(%s))", paste(deparse(.libPaths()), collapse = "")),
+    "suppressPackageStartupMessages(library(Pmetrics))",
+    "m <- PM_model$new(pri = list(ke = ab(0.01, 1), v = ab(1, 100)), eqn = function() { dx[1] <- b[1] - ke * x[1] }, out = function() { y[1] <- x[1] / v }, err = list(additive(1, c(0.1, 0, 0, 0))), quiet = TRUE)",
+    "d <- PM_data$new(data.frame(id = rep(1:3, each = 3), time = rep(c(0, 1, 2), 3), evid = rep(c(1, 0, 0), 3), dose = rep(c(100, NA, NA), 3), dur = rep(c(0, NA, NA), 3), input = rep(c(1, NA, NA), 3), out = c(NA, 9, 8, NA, 8, 7, NA, 7, 6), outeq = rep(c(NA, 1, 1), 3)), quiet = TRUE)",
+    "r <- m$fit(data = d, path = tempfile(), cycles = 1, points = 20, report = 'none', quiet = TRUE)",
+    "cat('FIT-DONE', inherits(r, 'PM_result'), '\\n')"
+  ), script)
+  child <- system2(Sys.which("Rscript"), script, stdout = TRUE, stderr = TRUE)
+  expect_true(any(grepl("FIT-DONE TRUE", child)))
+  expect_false(any(grepl("Progress:|Initializing model fit|\\[INFO\\]|\\[WARN\\]", child)))
+})
+
+test_that("from_dsl treats unannotated covariates as interpolated", {
+  dsl <- one_cmt_iv_dsl(covariates = "wt, crcl @locf", out = "central / v * wt / crcl")
+  m <- PM_model$from_dsl(dsl, pri = list(ke = ab(0, 1), v = ab(1, 100)), err = list(cp = additive(0, c(1, 0, 0, 0))), quiet = TRUE)
+  expect_equal(unname(m$arg_list$cov[c("wt", "crcl")]), c(1L, 0L))
+})
+
+test_that("map() accepts a PM_result prior", {
+  m <- r_model_1cmt()
+  expect_no_error(tryCatch(
+    m$map(prior = structure(list(), class = c("PM_result", "R6"))),
+    error = function(e) {
+      if (grepl("comparison|length|non-uniform prior", conditionMessage(e))) stop(e)
+    }
+  ))
 })

@@ -70,6 +70,21 @@ fn get_real_or(map: &HashMap<&str, Robj>, key: &str, default: f64) -> AnyResult<
     Ok(as_scalar_f64(get_field(map, key)?).unwrap_or(default))
 }
 
+/// Whether the fit should show its progress bar and INFO/WARN logs. The
+/// optional `progress` setting is `FALSE` when R's `fit(quiet = TRUE)`.
+pub(crate) fn show_progress(map: &HashMap<&str, Robj>) -> bool {
+    map.get("progress")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
+}
+
+/// The same flag read straight from the settings list passed in from R.
+pub(crate) fn show_progress_list(settings: &List) -> bool {
+    HashMap::<&str, Robj>::try_from(settings)
+        .map(|map| show_progress(&map))
+        .unwrap_or(true)
+}
+
 pub(crate) fn settings(
     settings: List,
     params: &[String],
@@ -87,10 +102,18 @@ pub(crate) fn settings(
     let ind_points = get_real_or(&settings, "points", 2028.0)? as usize;
     let seed = get_real_or(&settings, "seed", 22.0)? as usize;
 
+    let progress = show_progress(&settings);
+
     let algorithm = get_str(&settings, "algorithm")?;
     let algorithm: NonParametricAlgorithm = match algorithm.to_lowercase().as_str() {
-        "npag" => NpagConfig::new().max_cycles(max_cycles).into(),
-        "npod" => NpodConfig::new().max_cycles(max_cycles).into(),
+        "npag" => NpagConfig::new()
+            .max_cycles(max_cycles)
+            .progress(progress)
+            .into(),
+        "npod" => NpodConfig::new()
+            .max_cycles(max_cycles)
+            .progress(progress)
+            .into(),
         // Posterior probabilities are computed by a single-pass Bayesian
         // reweighting of the (fixed) prior support points, which is exactly what
         // the NPMAP algorithm does.

@@ -1511,7 +1511,8 @@ PM_model <- R6::R6Class(
               max_cycles = as.numeric(cycles), # will be hardcoded in Rust to 0 for POSTPROB
               prior = prior, # needs warning if missing and algorithm = POSTPROB
               points = as.numeric(points), # only relevant for sobol prior
-              seed = as.numeric(seed)
+              seed = as.numeric(seed),
+              progress = !isTRUE(quiet) # progress bar and INFO/WARN logs
             ),
             output_path = out_path,
             solver = self$model_list$solver
@@ -1630,7 +1631,7 @@ PM_model <- R6::R6Class(
         cli::cli_abort(c("x" = "Data must be specified for posteriors."))
       }
 
-      if (is.null(purrr::pluck(args, "prior")) || purrr::pluck(args, "prior") == "sobol") {
+      if (is.null(purrr::pluck(args, "prior")) || identical(purrr::pluck(args, "prior"), "sobol")) {
         cli::cli_abort(c(
           "x" = "Please specify a non-uniform prior for posteriors.",
           " " = "This can be a prior run number or the name of a file with support points."
@@ -2053,7 +2054,8 @@ PM_model <- R6::R6Class(
       covariates <- metadata$covariates
       interpolation <- metadata$covariate_interpolation
       cov <- if (length(covariates) > 0) {
-        stats::setNames(as.integer(interpolation == "linear"), covariates)
+        # 0 marks carry-forward; an unannotated covariate is interpolated.
+        stats::setNames(as.integer(!tolower(interpolation) %in% c("locf", "carry_forward", "carryforward")), covariates)
       } else {
         numeric(0)
       }
