@@ -254,10 +254,12 @@ PM_model <- R6::R6Class(
     #'   - `x[i]` for the compartment amount, where `i` is the compartment number.
     #'   - `rateiv[j]` or `R[j]` for the infusion rate of input `j`, where `j` is
     #' the input number in the data. An infusion may be a standalone additive term
-    #' or one exact product with a scale, such as `R[1] * iv_scale`. The scale is
+    #' or one exact product or quotient with a scale, such as `R[1] * iv_scale`
+    #' or `R[1] / 2`. The scale is
     #' evaluated continuously in the differential equation.
     #'   - `B[j]` or `bolus[j]` for a bolus input. A bolus may be a standalone
-    #' additive term or one exact product with a scale, such as `B[1] * v`.
+    #' additive term or one exact product or quotient with a scale, such as
+    #' `B[1] * v` or `B[1] / v`.
     #' The scale is applied to the bolus dose and does not affect an infusion with
     #' the same input number.
     #'

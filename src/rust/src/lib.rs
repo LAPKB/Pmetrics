@@ -11,6 +11,22 @@ use tracing_subscriber::layer::SubscriberExt;
 
 use crate::logs::RFormatLayer;
 
+/// extendr turns every `Err` returned to R into a Rust panic that it catches and
+/// re-raises as an R error. The default panic hook would first print a
+/// "thread panicked ... RUST_BACKTRACE" banner to stderr for each of them, even
+/// for ordinary validation errors and inside `tryCatch()`. The R error already
+/// carries the message, so the banner is suppressed unless a backtrace is
+/// explicitly requested through `RUST_BACKTRACE`.
+fn quiet_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let backtrace = std::env::var("RUST_BACKTRACE").unwrap_or_default();
+        if backtrace.is_empty() || backtrace == "0" {
+            std::panic::set_hook(Box::new(|_| {}));
+        }
+    });
+}
+
 fn validate_data_path(data_path: &str) -> Result<()> {
     if !std::path::Path::new(data_path).exists() {
         return Err(anyhow::anyhow!("Data path does not exist: {}", data_path));
@@ -35,6 +51,7 @@ fn simulate_one(
     spp: &[f64],
     solver: Nullable<String>,
 ) -> Result<Dataframe<SimulationRow>> {
+    quiet_panics();
     validate_data_path(data_path)?;
     let data = read_data(data_path)?;
     let subjects = data.subjects();
@@ -63,6 +80,7 @@ fn simulate_all(
     theta: RMatrix<f64>,
     solver: Nullable<String>,
 ) -> Result<Dataframe<SimulationRow>> {
+    quiet_panics();
     use rayon::prelude::*;
 
     validate_data_path(data_path)?;
@@ -106,6 +124,7 @@ pub fn fit(
     output_path: &str,
     solver: Nullable<String>,
 ) -> Result<()> {
+    quiet_panics();
     RFormatLayer::reset_global_timer();
     setup_logs()?;
     println!("Initializing model fit...");
@@ -143,11 +162,13 @@ fn parse_theta(matrix: RMatrix<f64>) -> Result<Vec<Vec<f64>>> {
 /// @export
 #[extendr]
 fn model_parameters(model_source: &str) -> Result<Vec<String>> {
+    quiet_panics();
     executor::model_parameters(model_source)
 }
 
 #[extendr]
 fn model_metadata(model_source: &str, solver: Nullable<String>) -> Result<List> {
+    quiet_panics();
     let solver = solver.into_option();
     let model = executor::compile_dsl(model_source, solver.as_deref())?;
     let info = model.info();
