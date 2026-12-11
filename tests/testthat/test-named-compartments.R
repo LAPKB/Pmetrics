@@ -147,9 +147,19 @@ testthat::test_that("the model diagram uses compartment labels", {
   testthat::expect_identical(vapply(elim, `[[`, "", "from"), "central")
 })
 
-testthat::test_that("PM_upgrade turns numeric compartments into labels", {
-  amt <- data.frame(id = "1", nsim = 1, time = 0, out = 1, comp = c(1, 2))
-  testthat::expect_identical(PM_upgrade(amt)$comp, c("1", "2"))
+testthat::test_that("compartments become labels only in simulation amounts", {
+  sim_data <- structure(
+    list(amt = data.frame(id = "1", nsim = 1, time = 0, out = 1, comp = c(1, 2))),
+    class = c("PM_sim_data", "list")
+  )
+  testthat::expect_identical(PM_upgrade(sim_data)$amt$comp, c("1", "2"))
+
+  # In ordinary data `comp` may be a numeric covariate.
+  data <- PM_data$new(data.frame(
+    id = "1", time = c(0, 1), evid = c(1L, 0L), dose = c(100, NA), dur = c(0, NA),
+    input = c(1, NA), out = c(NA, 5), outeq = c(NA, 1), comp = c(2.5, 2.5)
+  ), quiet = TRUE)
+  testthat::expect_type(data$standard_data$comp, "double")
 })
 
 testthat::test_that("compartment names keep their case in the diagram", {

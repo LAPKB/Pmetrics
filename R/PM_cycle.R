@@ -189,8 +189,16 @@ PM_cycle <- R6::R6Class(
       }
 
 
+      # Parameter statistics are `<parameter>.mean/.median/.sd`, picked by the
+      # declared parameter names, so a parameter called `gamlam` is kept and
+      # its columns are not mistaken for gamma/lambda.
+      param_names <- config$parameters$parameters$name
+      stat_cols <- intersect(
+        paste0(rep(param_names, each = 3), c(".mean", ".median", ".sd")),
+        names(raw)
+      )
       cycle_data <- raw |>
-        pivot_longer(cols = ends_with(c(".mean", ".median", ".sd")) & !starts_with("gamlam.")) |>
+        pivot_longer(cols = dplyr::all_of(stat_cols)) |>
         separate_wider_delim(name, delim = ".", names = c("parameter", "statistic"))
 
       num_params <- nrow((config$parameters$parameters))
@@ -234,7 +242,7 @@ PM_cycle <- R6::R6Class(
         dplyr::filter(.data$outeq %in% observed_outeq) |>
         dplyr::select(outeq, type)
 
-      gamlam_cols <- grep("^gamlam(\\.|$)", names(raw), value = TRUE)
+      gamlam_cols <- setdiff(grep("^gamlam(\\.|$)", names(raw), value = TRUE), stat_cols)
       if (length(gamlam_cols) == 0) {
         gamlam <- tibble::tibble(
           cycle = numeric(),

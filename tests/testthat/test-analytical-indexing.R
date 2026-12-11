@@ -273,3 +273,27 @@ test_that("plot.PM_data rejects out_names that miss a selected output", {
   p <- plot(dat, outeq = c("1", "2"), out_names = c("2" = "Effect", "1" = "Plasma"))
   testthat::expect_s3_class(p, "plotly")
 })
+
+test_that("A parameter named gamlam keeps its cycle trajectory", {
+  mod <- suppressMessages(PM_model$new(
+    pri = list(gamlam = ab(0.01, 3), v = ab(1, 200)),
+    eqn = function() {
+      dx[1] <- R[1] - gamlam * x[1]
+    },
+    out = function() {
+      y[1] <- x[1] / v
+    },
+    err = list(additive(0.4, c(0.2, 0.05, 0, 0))),
+    solver = "TSIT45"
+  ))
+  res <- mod$fit(
+    data = make_one_comp_iv_fit_data(),
+    path = withr::local_tempdir(),
+    cycles = 1,
+    points = 20,
+    report = "none",
+    quiet = TRUE
+  )
+  testthat::expect_true("gamlam" %in% names(res$cycle$data$mean))
+  testthat::expect_identical(unique(res$cycle$gamlam$outeq), "1")
+})

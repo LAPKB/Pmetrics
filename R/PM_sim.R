@@ -2798,6 +2798,11 @@ pm_upgrade_sim_data <- function(sim_data) {
     mapped <- map_positions(sim_data$amt$comp, slots)
     if (!is.null(mapped)) sim_data$amt$comp <- mapped
   }
+  # Compartments of an R model: the stored number is the label.
+  if (is.data.frame(sim_data$amt) && "comp" %in% names(sim_data$amt) &&
+    !is.character(sim_data$amt$comp)) {
+    sim_data$amt$comp <- pm_label_col(sim_data$amt$comp)
+  }
   for (nm in names(sim_data)) {
     if (is.data.frame(sim_data[[nm]])) {
       sim_data[[nm]] <- PM_upgrade(sim_data[[nm]], warn = FALSE)

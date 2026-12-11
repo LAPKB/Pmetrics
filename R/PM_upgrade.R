@@ -51,18 +51,18 @@ PM_upgrade <- function(x, warn = TRUE) {
     data
   }
 
-  # Inputs, outputs and compartments are labels (character), never positions.
-  # Older objects stored them as numbers; convert silently, since the values
-  # are unchanged. Only event and prediction tables (which have a `time`
-  # column) hold labels; parameter tables such as `parValues` or final
-  # estimates may have a numeric parameter that happens to be called `comp`.
-  # `comp` is a compartment label only in amount tables (with an `out` column).
+  # Inputs and outputs are labels (character), never positions. Older objects
+  # stored them as numbers; convert silently, since the values are unchanged.
+  # Only event and prediction tables (which have a `time` column) hold labels;
+  # parameter tables such as `parValues` may have a numeric parameter that
+  # happens to be called `input`. Compartment labels (`comp`) exist only in
+  # simulation amounts and are converted there (`pm_upgrade_sim_data()`),
+  # since data may have a numeric covariate called `comp`.
   pm_upgrade_label_columns <- function(data) {
     if (!is.data.frame(data) || !"time" %in% names(data)) {
       return(data)
     }
-    label_cols <- c("outeq", "input", if ("out" %in% names(data)) "comp")
-    for (col in intersect(label_cols, names(data))) {
+    for (col in intersect(c("outeq", "input"), names(data))) {
       if (!is.character(data[[col]])) {
         data[[col]] <- pm_label_col(data[[col]])
       }
