@@ -154,6 +154,11 @@ reserved_name_conflicts <- function(blocks) {
     "y"
   )
 
+  # Error models carry no user variable names; R6 objects cannot be scanned.
+  if (!is.null(names(blocks))) {
+    blocks <- blocks[!names(blocks) %in% c("err", "solver")]
+  }
+
   conflicts <- purrr::map(blocks, \(b) {
     purrr::map_chr(reserved, \(r) {
       if (is.function(b)) {

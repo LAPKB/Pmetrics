@@ -518,6 +518,11 @@ PM_model <- R6::R6Class(
 
       msg <- NULL
 
+      # A single error model may be passed on its own; treat it as a list of one.
+      if (inherits(self$arg_list$err, "PM_err")) {
+        self$arg_list$err <- list(self$arg_list$err)
+      }
+
       # check for reserved variable names
       conflict_vars <- reserved_name_conflicts(self$arg_list)
       if (length(conflict_vars) > 0) {
@@ -538,6 +543,26 @@ PM_model <- R6::R6Class(
 
       # Get model template name if present (NA if absent) and set type
       model_template <- get_found_model(self$arg_list$eqn) # function defined in mod_lib.R, returns 0 if not found, -1 if error
+
+      # A library template replaces the whole eqn block, so it must stand alone.
+      if (length(model_template) > 1 && length(fun_statements(self$arg_list$eqn)) > 1) {
+        msg <- c(
+          msg,
+          paste(
+            "The model template {.code {model_template$name}} must be the only statement in {.arg eqn}; other statements would be ignored.",
+            "Move derived values (e.g. {.code ke <- cl / v}) to {.arg sec}, or write the full differential equations instead of the template."
+          )
+        )
+      }
+      if (identical(model_template, 0)) {
+        upper_template <- find_case_mismatched_template(self$arg_list$eqn)
+        if (!is.na(upper_template)) {
+          msg <- c(
+            msg,
+            "Model template names are lower case: did you mean {.code {upper_template}}? See {.help model_lib}."
+          )
+        }
+      }
 
       # change logic; need to accomodate library models that are ODEs
       if (length(model_template) > 1 && model_template$analytical) {
@@ -628,7 +653,7 @@ PM_model <- R6::R6Class(
       ## check to make sure required parameters present if Analytical
       if (type == "Analytical") {
         # look in pri, sec, eqn, lag, fa, ini, out blocks for required parameters
-        required_parameters <- tolower(model_template$parameters)
+        required_parameters <- tolower(names(model_template$arg_list$pri))
         pri_list <- map_lgl(required_parameters, \(x){
           if (x %in% parameters) {
             return(TRUE)
@@ -666,7 +691,7 @@ PM_model <- R6::R6Class(
           )
         })
 
-        if (!is.null(self$arg_lag)) {
+        if (!is.null(self$arg_list$lag)) {
           lag_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
@@ -679,8 +704,8 @@ PM_model <- R6::R6Class(
           lag_list <- rep(FALSE, length(required_parameters))
         }
 
-        if (!is.null(self$arg_fa)) {
-          lag_list <- map_lgl(required_parameters, \(x){
+        if (!is.null(self$arg_list$fa)) {
+          fa_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
                 stringr::str_remove_all(tolower(func_to_char(self$arg_list$fa)), "\\s+"), # string
@@ -692,7 +717,7 @@ PM_model <- R6::R6Class(
           fa_list <- rep(FALSE, length(required_parameters))
         }
 
-        if (!is.null(self$arg_ini)) {
+        if (!is.null(self$arg_list$ini)) {
           ini_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
@@ -733,10 +758,10 @@ PM_model <- R6::R6Class(
           missing <- all_lists$parameter[!all_lists$ok]
           msg <- c(
             msg,
-            "The following parameters are required for the {.code {model_template$name}} model template but are missing: {missing}",
-            "They should be defined in one of the model blocks, likely {.code pri}, {.code sec}, {.code eqn}, or {.code out}.",
-            "Parameters defined in {.code pri} and {.code sec} are available to all blocks.",
-            "Parameters defined in other blocks are only available to that block."
+            paste(
+              "The {.code {model_template$name}} model template requires {.var {missing}}, which {?is/are} not defined.",
+              "Define {?it/them} in {.code pri} or {.code sec} (see {.help model_lib} for the template parameters)."
+            )
           )
         }
       } # end parameter checks for Analytical model
