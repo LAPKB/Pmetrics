@@ -84,10 +84,12 @@
 #'   },
 #'   out = function() {
 #'     y[1] <- x[1] / V
-#'     y[2] <- x[4] # AUC, not fitted to any data, not required
+#'     y[2] <- x[4] # AUC, not fitted to any data
 #'   },
 #'   err = list(
-#'     proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+#'     proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+#'     # one error model per output is required, even for the unobserved AUC
+#'     additive(1, c(0, 0, 0, 0), outeq = 2)
 #'   )
 #' )
 #'
@@ -386,22 +388,24 @@ PM_model <- R6::R6Class(
     #'   y[2] = x[4]
     #' },
     #' err = list(
-    #'  proportional(2, c(0.1, 0.15, 0, 0))
+    #'  proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+    #'  additive(1, c(0, 0, 0, 0), outeq = 2)
     #' )
     #' ```
     #' If the data only contain observations for `y[1]`, i.e. the concentration
     #' of drug in the plasma compartment with `outeq = 1`, the model will
     #' use that information to optimize the parameter values, but will also
     #' generate predictions for `y[2]`, which is the AUC of the drug in compartment 1,
-    #' even though there is no `outeq = 2` in the data. There is only one `err`
-    #' equation since there is only one source of observations: plasma concentration.
+    #' even though there is no `outeq = 2` in the data.
     #' AUC (`y[2]`) is not fitted to any observations; it is a calculation based on
-    #' the model state, given the optimized parameter values. It's not required, but
-    #' shown here for illustrative purposes.
+    #' the model state, given the optimized parameter values. Every output still
+    #' needs its own error model in `err` (see below), so `y[2]` has one too; since
+    #' there are no `outeq = 2` observations, its values do not affect the fit.
     #'
-    #' @param err An unammed vector of error models for each of the output equations
-    #' with observations, i.e. those that have an `outeq` number associated with them in
-    #' the data.
+    #' @param err A list of error models, exactly one for each output equation
+    #' (`y[1]`, `y[2]`, ...) in `out`, including outputs that have no observations
+    #' in the data. A single error model may also be passed on its own.
+    #' Use the `outeq` argument of each error model to say which output it applies to.
     #' Each error model is defined by the [proportional()] creator or
     #' the [additive()] creator, relative to the observation error.
     #' For example, if there are three output equations corresponding to three
@@ -419,7 +423,7 @@ PM_model <- R6::R6Class(
     #' to have additive error with initial value of 1. Each output is measured by
     #' a different assay with different error characteristics. Note that you must specify
     #' which outeq corresponds to the values, with a default `outeq = 1`, which is not required
-    #' if there is only one output equation.
+    #' if there is only one output equation. Each output may have only one error model.
     #
     #' @param solver Optional ODE solver for user-defined ODE models.
     #' Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
@@ -770,6 +774,19 @@ PM_model <- R6::R6Class(
         "user"
       }
 
+      # Abort if errors, before any part of the model is stored, so a failed
+      # $new() never returns a half-built object.
+      if (length(msg) > 0) {
+        n_msg <- length(msg)
+        cli::cli_abort(
+          c(
+            "x" = "{.strong PM_model$new() aborted due to {n_msg} error{?s}:}",
+            stats::setNames(msg, rep("*", n_msg))
+          ),
+          call = NULL
+        )
+      }
+
       # build the model list of model components. The model equations are kept
       # as the original R functions in `arg_list`; only structural metadata and
       # counts are stored here (used for validation and output parsing).
@@ -800,12 +817,6 @@ PM_model <- R6::R6Class(
       self$model_list$type <- type
 
 
-      # Abort if errors
-      if (length(msg) > 0) {
-        cli::cli_alert_danger("{.strong PM_model$new() aborted due to {length(msg)} error{?s}:}")
-        purrr::walk(msg, \(m) cli::cli_bullets(c("*" = m)))
-        return(invisible(NULL))
-      }
 
 
       extra_args <- list(...)
@@ -1369,9 +1380,13 @@ PM_model <- R6::R6Class(
 
       #### Abort if errors before creating new folder ####
       if (run_error > 0) {
-        cli::cli_alert_danger("{.strong PM_model$fit() aborted due to {run_error} error{?s}:}")
-        purrr::walk(msg, \(m) cli::cli_bullets(c("*" = m)))
-        return(invisible(NULL))
+        cli::cli_abort(
+          c(
+            "x" = "{.strong PM_model$fit() aborted due to {run_error} error{?s}:}",
+            stats::setNames(msg, rep("*", length(msg)))
+          ),
+          call = NULL
+        )
       }
       #### Continue with fit ####
 

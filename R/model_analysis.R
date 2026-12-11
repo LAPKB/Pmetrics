@@ -108,10 +108,11 @@ has_nonliteral_index <- function(fn_or_expr, targets) {
   walk_expr(expr)
 }
 
-# Count the number of indexed assignments to `assign` (e.g. how many `dx[...]`
-# or `y[...]` equations a block contains).
+# Count the number of distinct indexed targets assigned to `assign` (e.g. how
+# many `dx[...]` or `y[...]` equations a block defines). An index assigned more
+# than once, such as `y[1]` in both branches of an `if`, counts once.
 get_assignments <- function(fn, assign) {
-  count_assignments <- function(expr) {
+  collect_targets <- function(expr) {
     if (is.call(expr)) {
       if (identical(expr[[1]], as.name("<-")) || identical(expr[[1]], as.name("="))) {
         lhs <- expr[[2]]
@@ -119,19 +120,22 @@ get_assignments <- function(fn, assign) {
         if (is.call(lhs) && identical(lhs[[1]], as.name("["))) {
           target_name <- as.character(lhs[[2]])
           if (tolower(target_name) == tolower(assign)) {
-            return(1 + count_assignments(expr[[3]]))
+            index <- paste(vapply(as.list(lhs)[-(1:2)], function(e) paste(deparse(e), collapse = ""), character(1)), collapse = ",")
+            return(c(index, collect_targets(expr[[3]])))
           }
         }
-        return(count_assignments(expr[[2]]) + count_assignments(expr[[3]]))
+        return(c(collect_targets(expr[[2]]), collect_targets(expr[[3]])))
       } else {
-        return(sum(sapply(expr, count_assignments)))
+        return(unlist(lapply(as.list(expr), collect_targets)))
       }
     }
-    return(0)
+    character(0)
   }
 
-  body_expr <- body(fn)
-  count_assignments(body_expr)
+  if (!is.function(fn)) {
+    return(0L)
+  }
+  length(unique(collect_targets(body(fn))))
 }
 
 # Detect use of reserved engine names (e.g. `x`, `dx`, `b`, `rateiv`) as

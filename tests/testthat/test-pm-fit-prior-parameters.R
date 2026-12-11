@@ -107,10 +107,8 @@ test_that("PM_model$fit rejects prior when mismatch is not a pure substitution",
   params <- tolower(names(NPex$model$model_list$pri))
   prior_df <- make_prior_df(params[-1])
 
-  out <- run_fit_with_mocked_engine(prior_df)
-
-  expect_null(out$fit_result)
-  expect_null(out$captured_prior)
+  # fit() aborts before the engine is called
+  expect_error(run_fit_with_mocked_engine(prior_df), "PM_model\\$fit\\(\\) aborted")
 })
 
 test_that("PM_model$fit supports numeric prior run and normalizes theta.csv columns", {
