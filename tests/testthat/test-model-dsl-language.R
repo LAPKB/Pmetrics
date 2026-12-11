@@ -312,7 +312,7 @@ testthat::test_that("every rejection is a structured error that names the fix", 
     list("p1[1]", "cannot be used as a value"),
     list("y[1] * 2", "cannot be used as a value"),
     list("dx[1] * 2", "cannot be used as a value"),
-    list("x[i]", "Dynamic")
+    list("x[i]", "Dynamic|literal compartment")
   )
 
   for (cs in cases) {

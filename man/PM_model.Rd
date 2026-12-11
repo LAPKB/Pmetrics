@@ -81,10 +81,12 @@ mod_list <- list(
   },
   out = function() {
     y[1] <- x[1] / V
-    y[2] <- x[4] # AUC, not fitted to any data, not required
+    y[2] <- x[4] # AUC, not fitted to any data
   },
   err = list(
-    proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+    proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+    # one error model per output is required, even for the unobserved AUC
+    additive(1, c(0, 0, 0, 0), outeq = 2)
   )
 )
 
@@ -441,7 +443,8 @@ out = function()\{
   y[2] = x[4]
 \},
 err = list(
- proportional(2, c(0.1, 0.15, 0, 0))
+ proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+ additive(1, c(0, 0, 0, 0), outeq = 2)
 )
 }\if{html}{\out{</div>}}
 
@@ -449,14 +452,15 @@ If the data only contain observations for \code{y[1]}, i.e. the concentration
 of drug in the plasma compartment with \code{outeq = 1}, the model will
 use that information to optimize the parameter values, but will also
 generate predictions for \code{y[2]}, which is the AUC of the drug in compartment 1,
-even though there is no \code{outeq = 2} in the data. There is only one \code{err}
-equation since there is only one source of observations: plasma concentration.
+even though there is no \code{outeq = 2} in the data.
 AUC (\code{y[2]}) is not fitted to any observations; it is a calculation based on
-the model state, given the optimized parameter values. It's not required, but
-shown here for illustrative purposes.}
-      \item{\code{err}}{An unammed vector of error models for each of the output equations
-with observations, i.e. those that have an \code{outeq} number associated with them in
-the data.
+the model state, given the optimized parameter values. Every output still
+needs its own error model in \code{err} (see below), so \code{y[2]} has one too; since
+there are no \code{outeq = 2} observations, its values do not affect the fit.}
+      \item{\code{err}}{A list of error models, exactly one for each output equation
+(\code{y[1]}, \code{y[2]}, ...) in \code{out}, including outputs that have no observations
+in the data. A single error model may also be passed on its own.
+Use the \code{outeq} argument of each error model to say which output it applies to.
 Each error model is defined by the \code{\link[=proportional]{proportional()}} creator or
 the \code{\link[=additive]{additive()}} creator, relative to the observation error.
 For example, if there are three output equations corresponding to three
@@ -475,7 +479,7 @@ with initial values of 2 and 3, respectively, and the third output equation
 to have additive error with initial value of 1. Each output is measured by
 a different assay with different error characteristics. Note that you must specify
 which outeq corresponds to the values, with a default \code{outeq = 1}, which is not required
-if there is only one output equation.}
+if there is only one output equation. Each output may have only one error model.}
       \item{\code{solver}}{Optional ODE solver for user-defined ODE models.
 Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
 This is ignored for analytical library models.}
