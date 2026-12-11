@@ -477,3 +477,43 @@ update <- function(res, found) {
 
   return(res)
 }
+
+#' @title Summarize a PM_result object
+#' @description
+#' `r lifecycle::badge("stable")`
+#' Summarizes the main fields of a [PM_result] object by calling the
+#' summary method of each one.
+#' @method summary PM_result
+#' @param object A [PM_result] object.
+#' @param ... Additional arguments passed to [summary.PM_op].
+#' @return A list of class *summary.PM_result* with elements
+#' * **op** Output of [summary.PM_op] for the `op` field
+#' * **final** Output of [summary.PM_final] for the `final` field
+#' * **cycle** Output of [summary.PM_cycle] for the `cycle` field
+#'
+#' Elements that cannot be summarized (e.g. missing fields) are `NULL`.
+#' @seealso [summary.PM_op], [summary.PM_final], [summary.PM_cycle]
+#' @examples
+#' \dontrun{
+#' summary(NPex)
+#' }
+#' @export
+summary.PM_result <- function(object, ...) {
+  sum_field <- function(field, ...) {
+    x <- object[[field]]
+    if (is.null(x)) {
+      return(NULL)
+    }
+    tryCatch(summary(x, ...), error = function(e) {
+      cli::cli_warn(c("!" = "Unable to summarize the {.field {field}} field: {conditionMessage(e)}"))
+      NULL
+    })
+  }
+  res <- list(
+    op = sum_field("op", ...),
+    final = sum_field("final"),
+    cycle = sum_field("cycle")
+  )
+  class(res) <- c("summary.PM_result", "list")
+  res
+}

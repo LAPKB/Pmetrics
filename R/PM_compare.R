@@ -89,10 +89,21 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
   nobj <- length(allObj)
 
   # check for zero cycle objects
-  cycles <- unlist(sapply(allObj, function(x) max(x$cycle$data$objective$cycle)))
+  cycles <- purrr::map_dbl(allObj, function(x) {
+    cyc <- suppressWarnings(as.numeric(x$cycle$data$objective$cycle))
+    if (length(cyc) == 0 || all(is.na(cyc))) 0 else max(cyc, na.rm = TRUE)
+  })
   if (any(cycles == 0)) {
     cli::cli_warn(c("!" = "These objects were excluded because they had no cycles: {which(cycles == 0)}."))
-    allObj <- allObj |> purrr::discard(\(x) max(x$cycle$data$objective$cycle) == 0)
+    allObj <- allObj[cycles != 0]
+    objNames <- objNames[cycles != 0]
+    nobj <- length(allObj)
+    if (nobj < 2) {
+      cli::cli_abort(c(
+        "x" = "At least two {.cls PM_result} objects with one or more cycles are needed for {.fn PM_compare}.",
+        "i" = "{nobj} object{?s} remain{?s/} after excluding objects with no cycles."
+      ))
+    }
   }
 
   # grab op data
@@ -164,9 +175,21 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
     namesThis <- names(thisPopPoints)
     intersect <- namesRef[namesRef %in% namesThis]
     if (length(intersect) > 0) {
-      popPoints1 <- popPointsRef[, intersect]
-      popPoints2 <- thisPopPoints[, intersect]
-      t <- do.call(mtsknn.eq, args = c(list(x = popPoints1, y = popPoints2, k = 3, print = FALSE)))$pval
+      popPoints1 <- as.matrix(popPointsRef[, intersect, drop = FALSE])
+      popPoints2 <- as.matrix(thisPopPoints[, intersect, drop = FALSE])
+      k <- 3
+      if (min(nrow(popPoints1), nrow(popPoints2)) <= k) {
+        cli::cli_inform(c("i" = "p-value for run {x} versus run 1 is {.val NA}: at least {k + 1} support points are needed in each run."))
+        t <- NA
+      } else {
+        t <- tryCatch(
+          do.call(mtsknn.eq, args = c(list(x = popPoints1, y = popPoints2, k = k, print = FALSE)))$pval,
+          error = function(e) {
+            cli::cli_inform(c("i" = "p-value for run {x} versus run 1 could not be calculated: {conditionMessage(e)}"))
+            NA
+          }
+        )
+      }
     } else {
       t <- NA
     }
@@ -462,21 +485,25 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
 
   op_tbl <- op |>
     map(\(i) {
-      i |>
-        filter(icen == "median") |>
-        group_by(pred.type) |>
-        group_map(~ {
-          fit <- lm(obs ~ pred, data = .x)
-          tibble(
-            int = coef(fit)[1],
-            sl = coef(fit)[2],
-            r2 = summary(fit)$r.squared
-          )
-        }) |>
+      i <- i |>
+        filter(icen == !!icen, outeq == !!outeq, !is.na(obs), !is.na(pred))
+      purrr::map(c("pop", "post"), \(type) {
+        this_data <- i |> filter(pred.type == type)
+        fit <- if (nrow(this_data) > 1) {
+          tryCatch(lm(obs ~ pred, data = this_data), error = function(e) NULL)
+        } else {
+          NULL
+        }
+        tibble(
+          pred.type = type,
+          int = if (is.null(fit)) NA_real_ else unname(coef(fit)[1]),
+          sl = if (is.null(fit)) NA_real_ else unname(coef(fit)[2]),
+          r2 = if (is.null(fit)) NA_real_ else summary(fit)$r.squared
+        )
+      }) |>
         list_rbind()
     }) |>
-    set_names(objNames[1:nobj]) |>
-    map(~ .x |> mutate(pred.type = c("pop", "post"))) |>
+    set_names(as.character(seq_len(nobj))) |>
     list_rbind(names_to = "run") |>
     pivot_wider(id_cols = c(run), names_from = c(pred.type), names_glue = "{pred.type}{stringr::str_to_title({.value})}", values_from = c(int, sl, r2))
 
