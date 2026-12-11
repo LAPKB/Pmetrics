@@ -113,22 +113,22 @@ testthat::test_that("PM_model$new validates x type and file existence", {
 
 testthat::test_that("PM_model$new flags reserved names and dynamic ODE indices", {
   message("[test] PM_model$new flags reserved names and dynamic ODE indices")
-  reserved <- PM_model$new(
-    pri = list(x = ab(1, 2)),
-    eqn = function() {
-      dx[1] <- -x[1]
-    },
-    out = function() {
-      y[1] <- x[1]
-    },
-    err = list(additive(1, c(0.1, 0, 0, 0))),
-    compile = FALSE
+  expect_error(
+    PM_model$new(
+      pri = list(x = ab(1, 2)),
+      eqn = function() {
+        dx[1] <- -x[1]
+      },
+      out = function() {
+        y[1] <- x[1]
+      },
+      err = list(additive(1, c(0.1, 0, 0, 0))),
+      compile = FALSE
+    ),
+    "reserved name"
   )
 
-  expect_s3_class(reserved, "PM_model")
-  expect_true(is.null(reserved$binary_path))
-
-  dynamic_index <- PM_model$new(
+  expect_error(PM_model$new(
     pri = list(
       ke = ab(0.1, 1),
       v = ab(10, 20)
@@ -142,10 +142,7 @@ testthat::test_that("PM_model$new flags reserved names and dynamic ODE indices",
     },
     err = list(additive(1, c(0.1, 0, 0, 0))),
     compile = FALSE
-  )
-
-  expect_s3_class(dynamic_index, "PM_model")
-  expect_true(is.null(dynamic_index$binary_path))
+  ), "literal compartment, input, and output indices")
 })
 
 testthat::test_that("PM_model$map enforces required arguments", {
@@ -196,14 +193,14 @@ testthat::test_that("PM_model$fit preflight checks prevent malformed runs", {
   infusion_data <- make_infusion_data()
 
   mod_missing_bolus <- make_minimal_ode_model(with_bolus = FALSE, with_infusion = TRUE)
-  expect_null(mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE))
+  expect_error(mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE), "Bolus input")
 
   mod_missing_infusion <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = FALSE)
-  expect_null(mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE))
+  expect_error(mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE), "Infusion input")
 
   mod_missing_cov <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = TRUE, with_cov = TRUE)
-  expect_null(mod_missing_cov$fit(data = bolus_data, cycles = 1, quiet = TRUE))
+  expect_error(mod_missing_cov$fit(data = bolus_data, cycles = 1, quiet = TRUE), "missing from the data")
 
   mod_negative_cycles <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = TRUE)
-  expect_null(mod_negative_cycles$fit(data = bolus_data, cycles = -1, quiet = TRUE))
+  expect_error(mod_negative_cycles$fit(data = bolus_data, cycles = -1, quiet = TRUE), "must be 0 or greater")
 })

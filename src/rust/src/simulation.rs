@@ -12,6 +12,7 @@ pub struct SimulationRow {
     state: f64,
     state_index: usize,
     spp_index: usize,
+    occasion: usize,
 }
 
 impl SimulationRow {
@@ -23,6 +24,7 @@ impl SimulationRow {
         state: f64,
         state_index: usize,
         spp_index: usize,
+        occasion: usize,
     ) -> Self {
         Self {
             id: id.to_string(),
@@ -32,6 +34,7 @@ impl SimulationRow {
             state,
             state_index,
             spp_index,
+            occasion,
         }
     }
 }
@@ -48,6 +51,7 @@ impl SimulationRow {
                 *state,
                 i,
                 spp_index,
+                prediction.occasion(),
             ));
         }
         rows

@@ -84,10 +84,12 @@
 #'   },
 #'   out = function() {
 #'     y[1] <- x[1] / V
-#'     y[2] <- x[4] # AUC, not fitted to any data, not required
+#'     y[2] <- x[4] # AUC, not fitted to any data
 #'   },
 #'   err = list(
-#'     proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+#'     proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+#'     # one error model per output is required, even for the unobserved AUC
+#'     additive(1, c(0, 0, 0, 0), outeq = 2)
 #'   )
 #' )
 #'
@@ -254,10 +256,12 @@ PM_model <- R6::R6Class(
     #'   - `x[i]` for the compartment amount, where `i` is the compartment number.
     #'   - `rateiv[j]` or `R[j]` for the infusion rate of input `j`, where `j` is
     #' the input number in the data. An infusion may be a standalone additive term
-    #' or one exact product with a scale, such as `R[1] * iv_scale`. The scale is
+    #' or one exact product or quotient with a scale, such as `R[1] * iv_scale`
+    #' or `R[1] / 2`. The scale is
     #' evaluated continuously in the differential equation.
     #'   - `B[j]` or `bolus[j]` for a bolus input. A bolus may be a standalone
-    #' additive term or one exact product with a scale, such as `B[1] * v`.
+    #' additive term or one exact product or quotient with a scale, such as
+    #' `B[1] * v` or `B[1] / v`.
     #' The scale is applied to the bolus dose and does not affect an infusion with
     #' the same input number.
     #'
@@ -386,22 +390,24 @@ PM_model <- R6::R6Class(
     #'   y[2] = x[4]
     #' },
     #' err = list(
-    #'  proportional(2, c(0.1, 0.15, 0, 0))
+    #'  proportional(2, c(0.1, 0.15, 0, 0), outeq = 1),
+    #'  additive(1, c(0, 0, 0, 0), outeq = 2)
     #' )
     #' ```
     #' If the data only contain observations for `y[1]`, i.e. the concentration
     #' of drug in the plasma compartment with `outeq = 1`, the model will
     #' use that information to optimize the parameter values, but will also
     #' generate predictions for `y[2]`, which is the AUC of the drug in compartment 1,
-    #' even though there is no `outeq = 2` in the data. There is only one `err`
-    #' equation since there is only one source of observations: plasma concentration.
+    #' even though there is no `outeq = 2` in the data.
     #' AUC (`y[2]`) is not fitted to any observations; it is a calculation based on
-    #' the model state, given the optimized parameter values. It's not required, but
-    #' shown here for illustrative purposes.
+    #' the model state, given the optimized parameter values. Every output still
+    #' needs its own error model in `err` (see below), so `y[2]` has one too; since
+    #' there are no `outeq = 2` observations, its values do not affect the fit.
     #'
-    #' @param err An unammed vector of error models for each of the output equations
-    #' with observations, i.e. those that have an `outeq` number associated with them in
-    #' the data.
+    #' @param err A list of error models, exactly one for each output equation
+    #' (`y[1]`, `y[2]`, ...) in `out`, including outputs that have no observations
+    #' in the data. A single error model may also be passed on its own.
+    #' Use the `outeq` argument of each error model to say which output it applies to.
     #' Each error model is defined by the [proportional()] creator or
     #' the [additive()] creator, relative to the observation error.
     #' For example, if there are three output equations corresponding to three
@@ -419,7 +425,7 @@ PM_model <- R6::R6Class(
     #' to have additive error with initial value of 1. Each output is measured by
     #' a different assay with different error characteristics. Note that you must specify
     #' which outeq corresponds to the values, with a default `outeq = 1`, which is not required
-    #' if there is only one output equation.
+    #' if there is only one output equation. Each output may have only one error model.
     #
     #' @param solver Optional ODE solver for user-defined ODE models.
     #' Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
@@ -514,6 +520,11 @@ PM_model <- R6::R6Class(
 
       msg <- NULL
 
+      # A single error model may be passed on its own; treat it as a list of one.
+      if (inherits(self$arg_list$err, "PM_err")) {
+        self$arg_list$err <- list(self$arg_list$err)
+      }
+
       # check for reserved variable names
       conflict_vars <- reserved_name_conflicts(self$arg_list)
       if (length(conflict_vars) > 0) {
@@ -534,6 +545,26 @@ PM_model <- R6::R6Class(
 
       # Get model template name if present (NA if absent) and set type
       model_template <- get_found_model(self$arg_list$eqn) # function defined in mod_lib.R, returns 0 if not found, -1 if error
+
+      # A library template replaces the whole eqn block, so it must stand alone.
+      if (length(model_template) > 1 && length(fun_statements(self$arg_list$eqn)) > 1) {
+        msg <- c(
+          msg,
+          paste(
+            "The model template {.code {model_template$name}} must be the only statement in {.arg eqn}; other statements would be ignored.",
+            "Move derived values (e.g. {.code ke <- cl / v}) to {.arg sec}, or write the full differential equations instead of the template."
+          )
+        )
+      }
+      if (identical(model_template, 0)) {
+        upper_template <- find_case_mismatched_template(self$arg_list$eqn)
+        if (!is.na(upper_template)) {
+          msg <- c(
+            msg,
+            "Model template names are lower case: did you mean {.code {upper_template}}? See {.help model_lib}."
+          )
+        }
+      }
 
       # change logic; need to accomodate library models that are ODEs
       if (length(model_template) > 1 && model_template$analytical) {
@@ -624,7 +655,7 @@ PM_model <- R6::R6Class(
       ## check to make sure required parameters present if Analytical
       if (type == "Analytical") {
         # look in pri, sec, eqn, lag, fa, ini, out blocks for required parameters
-        required_parameters <- tolower(model_template$parameters)
+        required_parameters <- tolower(names(model_template$arg_list$pri))
         pri_list <- map_lgl(required_parameters, \(x){
           if (x %in% parameters) {
             return(TRUE)
@@ -662,7 +693,7 @@ PM_model <- R6::R6Class(
           )
         })
 
-        if (!is.null(self$arg_lag)) {
+        if (!is.null(self$arg_list$lag)) {
           lag_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
@@ -675,8 +706,8 @@ PM_model <- R6::R6Class(
           lag_list <- rep(FALSE, length(required_parameters))
         }
 
-        if (!is.null(self$arg_fa)) {
-          lag_list <- map_lgl(required_parameters, \(x){
+        if (!is.null(self$arg_list$fa)) {
+          fa_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
                 stringr::str_remove_all(tolower(func_to_char(self$arg_list$fa)), "\\s+"), # string
@@ -688,7 +719,7 @@ PM_model <- R6::R6Class(
           fa_list <- rep(FALSE, length(required_parameters))
         }
 
-        if (!is.null(self$arg_ini)) {
+        if (!is.null(self$arg_list$ini)) {
           ini_list <- map_lgl(required_parameters, \(x){
             any(
               stringr::str_detect(
@@ -729,10 +760,10 @@ PM_model <- R6::R6Class(
           missing <- all_lists$parameter[!all_lists$ok]
           msg <- c(
             msg,
-            "The following parameters are required for the {.code {model_template$name}} model template but are missing: {missing}",
-            "They should be defined in one of the model blocks, likely {.code pri}, {.code sec}, {.code eqn}, or {.code out}.",
-            "Parameters defined in {.code pri} and {.code sec} are available to all blocks.",
-            "Parameters defined in other blocks are only available to that block."
+            paste(
+              "The {.code {model_template$name}} model template requires {.var {missing}}, which {?is/are} not defined.",
+              "Define {?it/them} in {.code pri} or {.code sec} (see {.help model_lib} for the template parameters)."
+            )
           )
         }
       } # end parameter checks for Analytical model
@@ -770,6 +801,19 @@ PM_model <- R6::R6Class(
         "user"
       }
 
+      # Abort if errors, before any part of the model is stored, so a failed
+      # $new() never returns a half-built object.
+      if (length(msg) > 0) {
+        n_msg <- length(msg)
+        cli::cli_abort(
+          c(
+            "x" = "{.strong PM_model$new() aborted due to {n_msg} error{?s}:}",
+            stats::setNames(msg, rep("*", n_msg))
+          ),
+          call = NULL
+        )
+      }
+
       # build the model list of model components. The model equations are kept
       # as the original R functions in `arg_list`; only structural metadata and
       # counts are stored here (used for validation and output parsing).
@@ -800,12 +844,6 @@ PM_model <- R6::R6Class(
       self$model_list$type <- type
 
 
-      # Abort if errors
-      if (length(msg) > 0) {
-        cli::cli_alert_danger("{.strong PM_model$new() aborted due to {length(msg)} error{?s}:}")
-        purrr::walk(msg, \(m) cli::cli_bullets(c("*" = m)))
-        return(invisible(NULL))
-      }
 
 
       extra_args <- list(...)
@@ -914,11 +952,17 @@ PM_model <- R6::R6Class(
       }
 
       cli::cli_h3(text = "Error Model")
-      for (i in self$model_list$err) {
+      err_list <- self$model_list$err
+      for (k in seq_along(err_list)) {
+        i <- err_list[[k]]
+        err_out <- i$outeq
+        if (length(err_out) != 1 || is.na(err_out) || !nzchar(as.character(err_out))) {
+          err_out <- k
+        }
         if (i$fixed) {
-          cli::cli_text("{.strong {tools::toTitleCase(i$type)}}, with fixed value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
+          cli::cli_text("Output {.val {err_out}}: {.strong {tools::toTitleCase(i$type)}}, with fixed value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
         } else {
-          cli::cli_text("{.strong {tools::toTitleCase(i$type)}}, with initial value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
+          cli::cli_text("Output {.val {err_out}}: {.strong {tools::toTitleCase(i$type)}}, with initial value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
         }
       }
       cli::cli_end()
@@ -932,6 +976,9 @@ PM_model <- R6::R6Class(
     #' [plot.PM_model()] function.
     #' @param ... Additional arguments passed to the plot function.
     plot = function(...) {
+      if (isTRUE(self$model_list$from_dsl)) {
+        dsl_model_plot_abort()
+      }
       tryCatch(
         plot.PM_model(self, ...),
         error = function(e) {
@@ -1107,56 +1154,6 @@ PM_model <- R6::R6Class(
 
       #### checks
 
-      # bolus and infusions
-      if (self$model_list$type == "ODE") { # only need to check these for ODE models
-        data_inputs <- pm_input_label(data$standard_data$input)
-        bolus <- unique(data_inputs[data$standard_data$dur == 0]) |> purrr::discard(~ is.na(.x))
-        infusion <- unique(data_inputs[data$standard_data$dur > 0]) |> purrr::discard(~ is.na(.x))
-        if (length(bolus) > 0) {
-          model_bolus <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$bolus
-          } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "bolus"))
-          }
-          missing_bolus <- setdiff(bolus, model_bolus)
-          if (length(missing_bolus) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model equations. Use {.code b[j]} or {.code bolus[j]}, for example, to represent bolus inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-        if (length(infusion) > 0) {
-          model_infusion <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$infusion
-          } else {
-            pm_input_label(eqn_route_inputs(self$arg_list$eqn, "infusion"))
-          }
-          missing_infusion <- setdiff(infusion, model_infusion)
-          if (length(missing_infusion) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model equations. Use {.code r[j]} or {.code rateiv[j]}, for example, to represent infusion inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-      }
-
-      # covariates
-      modelCov <- self$model_list$covariates
-      if (length(modelCov) > 0) {
-        dataCov <- tolower(getCov(data)$covnames)
-        missingCov <- modelCov[!modelCov %in% dataCov]
-        if (length(missingCov) > 0) { # if not identical, abort
-          msg <- c(msg, "{.arg {modelCov}} {?is/are} missing from the data.")
-          run_error <- run_error + 1
-        }
-      }
-
       # cycles
       # if programmer is a crazy Norwegian....
       if (cycles < 0) {
@@ -1164,10 +1161,25 @@ PM_model <- R6::R6Class(
         run_error <- run_error + 1
       }
 
+      #### Prior: normalise fitted objects to their support points ####
+      if (inherits(prior, "PM_result")) {
+        prior <- prior$final
+      }
+      if (inherits(prior, "PM_final")) {
+        prior <- prior$data
+      }
+      if (inherits(prior, "PM_final_data")) {
+        prior <- prior$popPoints
+      }
+      if (is.matrix(prior)) {
+        prior <- as.data.frame(prior)
+      }
+      prior_is_sobol <- is.character(prior) && length(prior) == 1 && identical(tolower(prior), "sobol")
+
       #### Algorithm ####
       algorithm <- toupper(algorithm)
       if (cycles == 0) {
-        if (length(prior) == 1 && prior == "sobol") {
+        if (prior_is_sobol) {
           msg <- c(msg, "Cannot use {.code prior = 'sobol'} with {.code cycles = 0}.")
           run_error <- run_error + 1
         }
@@ -1198,6 +1210,20 @@ PM_model <- R6::R6Class(
         run_error <- run_error + 1
       }
 
+      # inputs, route kinds, outputs and covariates against the model, for the
+      # subjects that will be fitted (excluded subjects never reach the backend)
+      if (run_error == 0) {
+        model_info <- pm_model_info(self)
+        data_problems <- c(
+          pm_data_route_problems(self, data_filtered, model_info),
+          pm_data_covariate_problems(self, data_filtered, model_info)
+        )
+        if (length(data_problems) > 0) {
+          msg <- c(msg, data_problems)
+          run_error <- run_error + length(data_problems)
+        }
+      }
+
       prior_dir <- NULL
 
       make_prior_file <- function() {
@@ -1221,7 +1247,6 @@ PM_model <- R6::R6Class(
 
         prior_names_raw <- names(prior_df)
         prior_names <- tolower(prior_names_raw)
-        current_parameters <- tolower(current_parameters)
 
         prob_idx <- which(prior_names == "prob")
         if (length(prob_idx) > 1) {
@@ -1237,7 +1262,7 @@ PM_model <- R6::R6Class(
           seq_along(prior_names)
         }
 
-        prior_parameters <- prior_names[param_idx]
+        prior_parameters <- prior_names_raw[param_idx]
 
         if (length(prior_parameters) != length(current_parameters)) {
           return(list(
@@ -1248,47 +1273,35 @@ PM_model <- R6::R6Class(
           ))
         }
 
-        prior_only <- setdiff(prior_parameters, current_parameters)
-        current_only <- setdiff(current_parameters, prior_parameters)
-
-        note <- NULL
-
-        if (length(prior_only) > 0 || length(current_only) > 0) {
-          if (length(prior_only) == length(current_only)) {
-            rename_map <- stats::setNames(current_only, prior_only)
-            mapped_parameters <- purrr::map_chr(prior_parameters, \(p) {
-              if (p %in% names(rename_map)) {
-                rename_map[[p]]
-              } else {
-                p
-              }
-            })
-
-            if (!setequal(mapped_parameters, current_parameters)) {
-              return(list(
-                ok = FALSE,
-                error = "{.arg prior} parameter columns do not match the current {.code pri} parameters."
-              ))
-            }
-
-            names(prior_df)[param_idx] <- mapped_parameters
-            note <- "Prior parameter names were substituted to match the current {.code pri} block."
-          } else {
-            return(list(
-              ok = FALSE,
-              error = "{.arg prior} parameter columns do not match the current {.code pri} parameters."
-            ))
-          }
-        }
-
-        ordered_idx <- match(current_parameters, tolower(names(prior_df)))
-        if (any(is.na(ordered_idx))) {
+        if (anyDuplicated(prior_parameters) > 0) {
           return(list(
             ok = FALSE,
-            error = "{.arg prior} could not be aligned to current {.code pri} parameter names."
+            error = "{.arg prior} has duplicated parameter columns."
           ))
         }
 
+        # DSL parameter names are case-sensitive (`K` and `k` can both be
+        # parameters), so match exact names first. A remaining column matches
+        # case-insensitively only when exactly one remaining parameter fits.
+        target <- match(prior_parameters, current_parameters)
+        for (i in which(is.na(target))) {
+          free <- setdiff(seq_along(current_parameters), target)
+          hit <- free[tolower(current_parameters[free]) == tolower(prior_parameters[i])]
+          prior_hits <- sum(tolower(prior_parameters[is.na(target)]) == tolower(prior_parameters[i]))
+          if (length(hit) == 1 && prior_hits == 1) {
+            target[i] <- hit
+          }
+        }
+
+        note <- NULL
+        unmatched <- which(is.na(target))
+        if (length(unmatched) > 0) {
+          # substitute the remaining names in order
+          target[unmatched] <- setdiff(seq_along(current_parameters), target)
+          note <- "Prior parameter names were substituted to match the current {.code pri} block."
+        }
+
+        ordered_idx <- param_idx[match(seq_along(current_parameters), target)]
         if (length(prob_idx) == 1) {
           ordered_idx <- c(ordered_idx, prob_idx)
         }
@@ -1301,7 +1314,9 @@ PM_model <- R6::R6Class(
       }
 
       # set prior
-      if (length(prior) == 1 && prior != "sobol") {
+      if (prior_is_sobol) {
+        prior <- "sobol"
+      } else if (is.data.frame(prior) || (length(prior) == 1 && (is.numeric(prior) || is.character(prior)))) {
         if (is.numeric(prior)) {
           # prior specified as a run number
           if (!file.exists(glue::glue("{path}/{prior}/outputs/theta.csv"))) {
@@ -1359,19 +1374,21 @@ PM_model <- R6::R6Class(
               msg <- c(msg, prior_res$note)
             }
           }
-        } else {
-          msg <- c(msg, "{.arg prior} must be a numeric run number or character filename.")
-          run_error <- run_error + 1
         }
       } else {
-        prior <- "sobol"
+        msg <- c(msg, "{.arg prior} must be {.val sobol}, a run number, a csv filename, a data frame of support points, or a {.cls PM_result}/{.cls PM_final} object.")
+        run_error <- run_error + 1
       }
 
       #### Abort if errors before creating new folder ####
       if (run_error > 0) {
-        cli::cli_alert_danger("{.strong PM_model$fit() aborted due to {run_error} error{?s}:}")
-        purrr::walk(msg, \(m) cli::cli_bullets(c("*" = m)))
-        return(invisible(NULL))
+        cli::cli_abort(
+          c(
+            "x" = "{.strong PM_model$fit() aborted due to {run_error} error{?s}:}",
+            stats::setNames(msg, rep("*", length(msg)))
+          ),
+          call = NULL
+        )
       }
       #### Continue with fit ####
 
@@ -1428,13 +1445,22 @@ PM_model <- R6::R6Class(
       label_data_csv(
         normalizePath(file.path(path_run, "inputs", "gendata.csv"), mustWork = FALSE)
       )
+      # Carry-forward covariates are marked in the data header for the backend.
+      pm_mark_locf_covariates_csv(
+        normalizePath(file.path(path_run, "inputs", "gendata.csv"), mustWork = FALSE),
+        pm_model_info(self)
+      )
 
       # Get ranges and calculate points
       ranges <- lapply(self$model_list$pri, function(x) {
         c(x$min, x$max)
       })
 
-      names(ranges) <- tolower(names(ranges))
+      # R-built models declare lower-case parameters in the DSL; DSL models
+      # keep the exact (case-sensitive) names they declare.
+      if (!isTRUE(self$model_list$from_dsl)) {
+        names(ranges) <- tolower(names(ranges))
+      }
       # Set initial grid points (only applies for sobol)
       marginal_densities <- sapply(ranges, function(x) {
         points / (x[2] - x[1])
@@ -1444,6 +1470,11 @@ PM_model <- R6::R6Class(
         msg <- c(msg, "Recommend increasing {.arg points} to at least {increase_to} to ensure adequate coverage of parameter space.")
       }
 
+
+      # The backend extends the idelta prediction grid to the last dose plus
+      # `tad`. Predictions are documented to run to the last dose or
+      # observation, so stretch `tad` to cover the last observation.
+      backend_tad <- max(as.numeric(tad), pm_tad_to_last_obs(data_filtered), na.rm = TRUE)
 
       if (intern) {
         ### CALL RUST
@@ -1461,11 +1492,12 @@ PM_model <- R6::R6Class(
                 pm_err_flatten(self$model_list$err[[i]], i)
               }),
               idelta = as.numeric(idelta),
-              tad = as.numeric(tad),
+              tad = as.numeric(backend_tad),
               max_cycles = as.numeric(cycles), # will be hardcoded in Rust to 0 for POSTPROB
               prior = prior, # needs warning if missing and algorithm = POSTPROB
               points = as.numeric(points), # only relevant for sobol prior
-              seed = as.numeric(seed)
+              seed = as.numeric(seed),
+              progress = !isTRUE(quiet) # progress bar and INFO/WARN logs
             ),
             output_path = out_path,
             solver = self$model_list$solver
@@ -1584,7 +1616,7 @@ PM_model <- R6::R6Class(
         cli::cli_abort(c("x" = "Data must be specified for posteriors."))
       }
 
-      if (is.null(purrr::pluck(args, "prior")) || purrr::pluck(args, "prior") == "sobol") {
+      if (is.null(purrr::pluck(args, "prior")) || identical(purrr::pluck(args, "prior"), "sobol")) {
         cli::cli_abort(c(
           "x" = "Please specify a non-uniform prior for posteriors.",
           " " = "This can be a prior run number or the name of a file with support points."
@@ -1619,26 +1651,8 @@ PM_model <- R6::R6Class(
         cli::cli_abort(c("x" = "theta must have the same number of columns as the number of parameters."))
       }
 
-      # Validate that all model covariates are present as columns in the
-      # template data. Missing covariates would cause a Rust panic in
-      # `fetch_cov!` and crash the R session, so abort early with a
-      # clear message.
-      model_covs <- tolower(self$model_list$covariates)
-      if (length(model_covs) > 0) {
-        template_data <- if (!is.null(data$standard_data)) data$standard_data else data$data
-        data_cols <- tolower(names(template_data))
-        missing_covs <- setdiff(model_covs, data_cols)
-        if (length(missing_covs) > 0) {
-          cli::cli_abort(c(
-            "x" = "Simulation template is missing model covariate{?s}: {.val {missing_covs}}.",
-            "i" = "Add the missing covariate{?s} to the template data (e.g. via {.fn addEvent}) before simulating."
-          ))
-        }
-      }
-
-
-      temp_csv <- tempfile(fileext = ".csv")
-      data$save(temp_csv, header = FALSE)
+      # Named columns are matched to the model parameters by name.
+      theta <- pm_order_theta(theta, self)
 
       if (is.null(self$dsl)) {
         self$compile(quiet = quiet)
@@ -1646,8 +1660,30 @@ PM_model <- R6::R6Class(
           cli::cli_abort(c("x" = "Model must be prepared before simulating."))
         }
       }
-      # Label the backend's copy of the data to match the DSL.
+
+      # Check inputs, route kinds, outputs and covariates against the model
+      # here, so mismatches do not reach the backend as raw panics (a missing
+      # covariate would otherwise give NaN or crash the session).
+      template_data <- if (!is.null(data$standard_data)) data$standard_data else data$data
+      model_info <- pm_model_info(self)
+      problems <- c(
+        pm_data_route_problems(self, template_data, model_info),
+        pm_data_covariate_problems(self, template_data, model_info)
+      )
+      if (length(problems) > 0) {
+        cli::cli_abort(c(
+          "x" = "The simulation template does not match the model:",
+          stats::setNames(problems, rep("*", length(problems)))
+        ))
+      }
+
+      temp_csv <- tempfile(fileext = ".csv")
+      data$save(temp_csv, header = FALSE)
+
+      # Label the backend's copy of the data to match the DSL, and mark
+      # carry-forward covariates.
       label_data_csv(temp_csv)
+      pm_mark_locf_covariates_csv(temp_csv, model_info)
       sim <- simulate_all(
         temp_csv,
         self$dsl,
@@ -1895,6 +1931,9 @@ PM_model <- R6::R6Class(
       if (!all(vapply(pri, inherits, logical(1), "PM_pri"))) {
         cli::cli_abort("Each value in {.arg pri} must be created with {.fn ab} or {.fn msd}.")
       }
+      if (inherits(err, "PM_err")) {
+        err <- list(err)
+      }
       if (!is.list(err) || length(err) == 0 || !all(vapply(err, inherits, logical(1), "PM_err"))) {
         cli::cli_abort("{.arg err} must be a list of Pmetrics error models.")
       }
@@ -1903,7 +1942,7 @@ PM_model <- R6::R6Class(
       metadata <- tryCatch(
         model_metadata(dsl, solver),
         error = function(e) {
-          cli::cli_abort(c("x" = "DSL model preparation failed: {conditionMessage(e)}"))
+          cli::cli_abort(dsl_source_error_bullets(conditionMessage(e), dsl), call = NULL)
         }
       )
 
@@ -1913,13 +1952,25 @@ PM_model <- R6::R6Class(
       }
 
       parameters <- metadata$parameters
-      pri_names <- tolower(names(pri))
-      parameter_names <- tolower(parameters)
+      pri_names <- names(pri)
       if (anyDuplicated(pri_names)) {
         cli::cli_abort("Parameter names in {.arg pri} must be unique.")
       }
-      missing_pri <- parameters[!parameter_names %in% pri_names]
-      extra_pri <- names(pri)[!pri_names %in% parameter_names]
+      # The DSL is case-sensitive: match names exactly, then fall back to a
+      # case-insensitive match only where it is unambiguous.
+      pri_index <- match(parameters, pri_names)
+      for (i in which(is.na(pri_index))) {
+        candidates <- setdiff(
+          which(tolower(pri_names) == tolower(parameters[[i]])),
+          pri_index[!is.na(pri_index)]
+        )
+        same_lower <- sum(tolower(parameters[is.na(pri_index)]) == tolower(parameters[[i]]))
+        if (length(candidates) == 1 && same_lower == 1) {
+          pri_index[[i]] <- candidates
+        }
+      }
+      missing_pri <- parameters[is.na(pri_index)]
+      extra_pri <- pri_names[!seq_along(pri_names) %in% pri_index]
       if (length(missing_pri) > 0 || length(extra_pri) > 0) {
         details <- c(
           if (length(missing_pri) > 0) c("i" = "Missing pri: {paste(missing_pri, collapse = ', ')}."),
@@ -1927,7 +1978,7 @@ PM_model <- R6::R6Class(
         )
         cli::cli_abort(c("x" = "{.arg pri} does not match the DSL parameters.", details))
       }
-      pri <- pri[match(parameter_names, pri_names)]
+      pri <- pri[pri_index]
       names(pri) <- parameters
 
       outputs <- metadata$outputs
@@ -1945,6 +1996,22 @@ PM_model <- R6::R6Class(
           cli::cli_abort("Names in {.arg err} must match the DSL outputs.")
         }
         err <- err[match(output_names, normalized_err_names)]
+        # An explicit `outeq` (anything but the default 1) must agree with the name.
+        explicit_outeq <- vapply(err, function(e) {
+          oq <- e$outeq
+          length(oq) == 1 && !is.na(oq) && !identical(as.character(oq), "1")
+        }, logical(1))
+        outeq_labels <- tolower(pm_output_label(vapply(err, function(e) as.character(e$outeq)[1], character(1))))
+        conflict <- explicit_outeq & outeq_labels != tolower(pm_output_label(outputs))
+        if (any(conflict)) {
+          conflict_names <- outputs[conflict]
+          conflict_outeqs <- vapply(err[conflict], function(e) as.character(e$outeq), character(1))
+          cli::cli_abort(c(
+            "x" = "The names in {.arg err} conflict with the {.arg outeq} given to the error models.",
+            "i" = "Conflicts (list name: outeq): {.val {paste0(conflict_names, ': ', conflict_outeqs)}}.",
+            "i" = "Use either the list names or {.arg outeq}, or make them agree."
+          ))
+        }
       } else {
         err_outeqs <- tolower(pm_err_labels(err))
         if (length(err) != length(outputs) || !setequal(err_outeqs, tolower(outputs))) {
@@ -1957,14 +2024,23 @@ PM_model <- R6::R6Class(
 
       routes <- metadata$routes
       route_kinds <- metadata$route_kinds
-      if (length(routes) > 0 && any(!route_kinds %in% c("bolus", "infusion"))) {
-        cli::cli_abort("Each DSL route must be declared as bolus or infusion.")
+      # A route declared without a kind (canonical `routes { oral -> central }`)
+      # accepts both bolus and infusion doses in pharmsol.
+      route_kinds[is.na(route_kinds)] <- ""
+      unknown_kind <- !route_kinds %in% c("bolus", "infusion", "")
+      if (length(routes) > 0 && any(unknown_kind)) {
+        bad_routes <- routes[unknown_kind]
+        cli::cli_abort(c(
+          "x" = "DSL route{?s} {.val {bad_routes}} {?has/have} an unsupported kind ({.val {route_kinds[unknown_kind]}}).",
+          "i" = "Routes must be bolus or infusion, or declared without a kind to accept both."
+        ))
       }
 
       covariates <- metadata$covariates
       interpolation <- metadata$covariate_interpolation
       cov <- if (length(covariates) > 0) {
-        stats::setNames(as.integer(interpolation == "linear"), covariates)
+        # 0 marks carry-forward; an unannotated covariate is interpolated.
+        stats::setNames(as.integer(!tolower(interpolation) %in% c("locf", "carry_forward", "carryforward")), covariates)
       } else {
         numeric(0)
       }
@@ -2002,8 +2078,8 @@ PM_model <- R6::R6Class(
         routes = routes,
         route_kinds = route_kinds,
         route_inputs = list(
-          bolus = routes[route_kinds == "bolus"],
-          infusion = routes[route_kinds == "infusion"]
+          bolus = routes[route_kinds %in% c("bolus", "")],
+          infusion = routes[route_kinds %in% c("infusion", "")]
         ),
         from_dsl = TRUE
       )
@@ -2186,6 +2262,22 @@ PM_model <- R6::R6Class(
     }
   ) # end private
 ) # end R6Class PM_model
+
+# Format a backend diagnostic for DSL text the user wrote. Line numbers in the
+# diagnostic refer to the user's own source, so the offending line is quoted.
+dsl_source_error_bullets <- function(message, dsl) {
+  if (grepl("multiple models", message, fixed = TRUE)) {
+    return(c(
+      "x" = "The DSL text defines more than one model.",
+      "i" = "{.fn PM_model$from_dsl} supports only one model per DSL string; pass each model separately."
+    ))
+  }
+  bullets <- dsl_error_bullets(message, list(src = strsplit(dsl, "\n", fixed = FALSE)[[1]]))
+  # drop the generic hint about generated blocks; it is meant for R-built models
+  bullets <- bullets[!grepl("Check the block this line came from", bullets, fixed = TRUE)]
+  names(bullets)[1] <- " "
+  c("x" = "DSL model preparation failed:", bullets)
+}
 
 PM_model$from_dsl <- function(dsl,
                               pri,
@@ -2429,6 +2521,17 @@ interp <- function(type = "lm") {
 
 # PLOT --------------------------------------------------------------------
 
+# Models defined from DSL text have no R equations to draw.
+dsl_model_plot_abort <- function() {
+  cli::cli_abort(
+    c(
+      "x" = "Plotting is not available for DSL-defined models (created with {.fn PM_model$from_dsl}).",
+      "i" = "Only models built with {.fn PM_model$new} can be plotted."
+    ),
+    call = NULL
+  )
+}
+
 #' @title Plot PM_model objects
 #' @description
 #' `r lifecycle::badge("stable")`
@@ -2518,12 +2621,15 @@ plot.PM_model <- function(x,
     eqns <- model$arg_list$eqn
     outs <- model$arg_list$out
   } else if (inherits(model, "PM_model")) {
-    if (model$model_list$name == "user") {
-      eqns <- model$arg_list$eqn
-      outs <- model$arg_list$out
-    } else {
+    if (isTRUE(model$model_list$from_dsl)) {
+      dsl_model_plot_abort()
+    }
+    outs <- model$arg_list$out
+    if (identical(model$model_list$type, "Analytical")) {
+      # the compartments come from the template; the outputs are the user's
       eqns <- get_found_model(model$arg_list$eqn)$arg_list$eqn
-      outs <- get_found_model(model$arg_list$eqn)$arg_list$out
+    } else {
+      eqns <- model$arg_list$eqn
     }
   } else {
     cli::cli_abort(c(

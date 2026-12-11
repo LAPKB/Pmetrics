@@ -169,7 +169,9 @@ You can also pass \code{include} and \code{exclude} to limit the subjects used i
 \code{data}. This will work whether \code{usePost} is \code{TRUE} or \code{FALSE}.
 Note that the following arguments to \link{PM_sim}$new cannot be modified.
 \itemize{
-\item \code{nsim} is zero
+\item \code{nsim} is zero, except when \code{poppar} is a list of weights, means and
+covariance. Then \code{nsim} parameter sets are drawn from that prior and
+each is given equal probability; \code{nsim} defaults to 100 and can be passed here.
 \item \code{outname} is "MMsim"
 \item \code{combine} is \code{TRUE}
 }}

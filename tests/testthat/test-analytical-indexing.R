@@ -154,28 +154,20 @@ test_that("Error models bind to the declared outeq regardless of R numeric type"
 })
 
 test_that("An output equation without an error model is rejected", {
-  mod <- suppressMessages(PM_model$new(
-    pri = list(ke = ab(0.01, 3), v = ab(1, 200)),
-    eqn = function() {
-      dX[1] <- R[1] - ke * X[1]
-    },
-    out = function() {
-      Y[1] <- X[1] / v
-      Y[2] <- X[1] / (2 * v)
-    },
-    err = list(additive(0.4, c(0.2, 0.05, 0, 0))),
-    solver = "TSIT45"
-  ))
-
+  # Rejected when the model is built, before any fit can reach the backend.
   testthat::expect_error(
-    mod$fit(
-      data = make_two_output_fit_data(),
-      path = withr::local_tempdir(),
-      cycles = 1,
-      points = 20,
-      report = "none",
-      quiet = TRUE
-    ),
-    "error models cover only"
+    suppressMessages(PM_model$new(
+      pri = list(ke = ab(0.01, 3), v = ab(1, 200)),
+      eqn = function() {
+        dX[1] <- R[1] - ke * X[1]
+      },
+      out = function() {
+        Y[1] <- X[1] / v
+        Y[2] <- X[1] / (2 * v)
+      },
+      err = list(additive(0.4, c(0.2, 0.05, 0, 0))),
+      solver = "TSIT45"
+    )),
+    "one error model for each output equation"
   )
 })

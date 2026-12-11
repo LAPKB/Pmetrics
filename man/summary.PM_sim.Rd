@@ -10,6 +10,7 @@
   exclude,
   field = "obs",
   group = NULL,
+  outeq = NULL,
   statistics = c("mean", "sd", "median", "min", "max"),
   digits = getPMoptions("digits"),
   ...
@@ -33,6 +34,9 @@
 
 \item{group}{Optional quoted values to group by, e.g. \code{group = "outeq"} or
 \code{group = c("id", "outeq")}.}
+
+\item{outeq}{Optional output equation(s) to summarize when \code{field = "obs"},
+e.g. \code{outeq = 1}. Default (\code{NULL}) keeps all outputs.}
 
 \item{statistics}{The summary statistics to report.
 Default is  \code{c("mean", "sd", "median", "min", "max")}, but

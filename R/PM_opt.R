@@ -132,7 +132,9 @@ PM_opt <- R6::R6Class(
     #' You can also pass `include` and `exclude` to limit the subjects used in
     #' `data`. This will work whether `usePost` is `TRUE` or `FALSE`.
     #' Note that the following arguments to [PM_sim]$new cannot be modified.
-    #' * `nsim` is zero
+    #' * `nsim` is zero, except when `poppar` is a list of weights, means and
+    #' covariance. Then `nsim` parameter sets are drawn from that prior and
+    #' each is given equal probability; `nsim` defaults to 100 and can be passed here.
     #' * `outname` is "MMsim"
     #' * `combine` is `TRUE`
     initialize = function(
@@ -166,7 +168,7 @@ PM_opt <- R6::R6Class(
         outeq = outeq,
         ...
       ), error = function(e) {
-        cli::cli_abort(c("x" = e$message))
+        cli::cli_abort(c("x" = "Unable to calculate optimal sampling times."), parent = e)
       })
 
       self$sampleTime <- res$sampleTime
@@ -259,6 +261,7 @@ PM_opt <- R6::R6Class(
 
         # CASE 4 - PM_final, will need to simulate
       } else if (all(c("NPAG", "PM_final") %in% class(poppar))) {
+        case <- 4
         popPoints <- if (arglist$usePost) {
           poppar$postPoints
         } else {
@@ -278,6 +281,10 @@ PM_opt <- R6::R6Class(
         # CASE 5, data frame (i.e. theta), need to simulate
       } else if (is.data.frame(poppar)) {
         case <- 5
+        popPoints <- poppar
+        if (!"prob" %in% names(popPoints)) {
+          popPoints <- popPoints |> mutate(prob = 1 / n()) # equal probabilities if none supplied
+        }
 
         model <- if (is.null(model)) {
           cli::cli_abort(c("x" = "When {.arg poppar} is a data frame of support points, {.arg model} must be specified."))
@@ -310,16 +317,31 @@ PM_opt <- R6::R6Class(
       }
 
       if (case > 2) { # do not need to simulate for case 1 or 2
+        # Cases 3-5 simulate each support point once (nsim = 0). A list of
+        # weights, means and covariance (case 6) has no support points, so
+        # parameter sets are drawn from it: `nsim` of them, 100 by default.
+        sim_nsim <- if (case == 6) {
+          if (is.null(arglist$nsim)) 100 else arglist$nsim
+        } else {
+          0
+        }
+        arglist$nsim <- NULL
 
         simdata <- do.call(PM_sim$new, (c(
           list(
             poppar = poppar,
             model = model,
-            data = data, nsim = 0,
+            data = data, nsim = sim_nsim,
             predInt = predInt
           ),
           arglist # the other args
         )))
+        if (case == 6) {
+          # list of weights, means and covariance: use the simulated parameter values with equal probabilities
+          popPoints <- simdata$data$parValues |>
+            select(-dplyr::any_of(c("id", "nsim"))) |>
+            mutate(prob = 1 / n())
+        }
       }
 
       # get the assay error from the model
@@ -359,7 +381,8 @@ PM_opt <- R6::R6Class(
         Mu <- t(matrix(obs$out, nrow = nsubs, byrow = T))
 
         # pH is the vector of probabilities of each population point
-        pH <- as.data.frame(popPoints)[, ncol(popPoints)]
+        popPoints <- as.data.frame(popPoints)
+        pH <- if ("prob" %in% names(popPoints)) popPoints$prob else popPoints[, ncol(popPoints)]
         # replicate pH and normalize based on number of simulation templates
         ntemp <- nsubs / nrow(popPoints)
         pH <- rep(pH, ntemp)
@@ -383,23 +406,23 @@ PM_opt <- R6::R6Class(
             stop("Relative weights do not sum to 1.\n")
           } else {
             if ("auc" %in% wtnames) {
-              auc <- make_AUC(obs)
+              auc <- make_AUC(obs, formula = out ~ time + nsim, outeq = unique(obs$outeq)[1])
               sqdiff <- matrix(sapply(1:nsubs, function(x) (auc$tau[x] - auc$tau)^2), nrow = nsubs)
-              cbar <- cbar_make1(sqdiff)
+              cbar <- private$cbar_make1(sqdiff)
               Cbar0[, , 2] <- weight$auc * cbar / mean(cbar)
             }
 
             if ("max" %in% wtnames) {
-              maxi <- unlist(tapply(obs$out, obs$id, max))
+              maxi <- unlist(tapply(obs$out, obs$nsim, max))
               sqdiff <- matrix(sapply(1:nsubs, function(x) (maxi[x] - maxi)^2), nrow = nsubs)
-              cbar <- cbar_make1(sqdiff)
+              cbar <- private$cbar_make1(sqdiff)
               Cbar0[, , 3] <- weight$max * cbar / mean(cbar)
             }
 
             if ("min" %in% wtnames) {
-              mini <- unlist(tapply(obs$out, obs$id, min))
+              mini <- unlist(tapply(obs$out, obs$nsim, min))
               sqdiff <- matrix(sapply(1:nsubs, function(x) (mini[x] - mini)^2), nrow = nsubs)
-              cbar <- cbar_make1(sqdiff)
+              cbar <- private$cbar_make1(sqdiff)
               Cbar0[, , 4] <- weight$min * cbar / mean(cbar)
             }
             notWt <- which(!wtnames %in% c("auc", "min", "max", "none"))
