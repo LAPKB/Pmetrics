@@ -950,11 +950,17 @@ PM_model <- R6::R6Class(
       }
 
       cli::cli_h3(text = "Error Model")
-      for (i in self$model_list$err) {
+      err_list <- self$model_list$err
+      for (k in seq_along(err_list)) {
+        i <- err_list[[k]]
+        err_out <- i$outeq
+        if (length(err_out) != 1 || is.na(err_out) || !nzchar(as.character(err_out))) {
+          err_out <- k
+        }
         if (i$fixed) {
-          cli::cli_text("{.strong {tools::toTitleCase(i$type)}}, with fixed value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
+          cli::cli_text("Output {.val {err_out}}: {.strong {tools::toTitleCase(i$type)}}, with fixed value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
         } else {
-          cli::cli_text("{.strong {tools::toTitleCase(i$type)}}, with initial value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
+          cli::cli_text("Output {.val {err_out}}: {.strong {tools::toTitleCase(i$type)}}, with initial value of {.val {i$initial}} and coefficients {.val {i$coeff}}.")
         }
       }
       cli::cli_end()
@@ -968,6 +974,9 @@ PM_model <- R6::R6Class(
     #' [plot.PM_model()] function.
     #' @param ... Additional arguments passed to the plot function.
     plot = function(...) {
+      if (isTRUE(self$model_list$from_dsl)) {
+        dsl_model_plot_abort()
+      }
       tryCatch(
         plot.PM_model(self, ...),
         error = function(e) {
@@ -1935,6 +1944,9 @@ PM_model <- R6::R6Class(
       if (!all(vapply(pri, inherits, logical(1), "PM_pri"))) {
         cli::cli_abort("Each value in {.arg pri} must be created with {.fn ab} or {.fn msd}.")
       }
+      if (inherits(err, "PM_err")) {
+        err <- list(err)
+      }
       if (!is.list(err) || length(err) == 0 || !all(vapply(err, inherits, logical(1), "PM_err"))) {
         cli::cli_abort("{.arg err} must be a list of Pmetrics error models.")
       }
@@ -1943,7 +1955,7 @@ PM_model <- R6::R6Class(
       metadata <- tryCatch(
         model_metadata(dsl, solver),
         error = function(e) {
-          cli::cli_abort(c("x" = "DSL model preparation failed: {conditionMessage(e)}"))
+          cli::cli_abort(dsl_source_error_bullets(conditionMessage(e), dsl), call = NULL)
         }
       )
 
@@ -1953,13 +1965,25 @@ PM_model <- R6::R6Class(
       }
 
       parameters <- metadata$parameters
-      pri_names <- tolower(names(pri))
-      parameter_names <- tolower(parameters)
+      pri_names <- names(pri)
       if (anyDuplicated(pri_names)) {
         cli::cli_abort("Parameter names in {.arg pri} must be unique.")
       }
-      missing_pri <- parameters[!parameter_names %in% pri_names]
-      extra_pri <- names(pri)[!pri_names %in% parameter_names]
+      # The DSL is case-sensitive: match names exactly, then fall back to a
+      # case-insensitive match only where it is unambiguous.
+      pri_index <- match(parameters, pri_names)
+      for (i in which(is.na(pri_index))) {
+        candidates <- setdiff(
+          which(tolower(pri_names) == tolower(parameters[[i]])),
+          pri_index[!is.na(pri_index)]
+        )
+        same_lower <- sum(tolower(parameters[is.na(pri_index)]) == tolower(parameters[[i]]))
+        if (length(candidates) == 1 && same_lower == 1) {
+          pri_index[[i]] <- candidates
+        }
+      }
+      missing_pri <- parameters[is.na(pri_index)]
+      extra_pri <- pri_names[!seq_along(pri_names) %in% pri_index]
       if (length(missing_pri) > 0 || length(extra_pri) > 0) {
         details <- c(
           if (length(missing_pri) > 0) c("i" = "Missing pri: {paste(missing_pri, collapse = ', ')}."),
@@ -1967,7 +1991,7 @@ PM_model <- R6::R6Class(
         )
         cli::cli_abort(c("x" = "{.arg pri} does not match the DSL parameters.", details))
       }
-      pri <- pri[match(parameter_names, pri_names)]
+      pri <- pri[pri_index]
       names(pri) <- parameters
 
       outputs <- metadata$outputs
@@ -1985,6 +2009,22 @@ PM_model <- R6::R6Class(
           cli::cli_abort("Names in {.arg err} must match the DSL outputs.")
         }
         err <- err[match(output_names, normalized_err_names)]
+        # An explicit `outeq` (anything but the default 1) must agree with the name.
+        explicit_outeq <- vapply(err, function(e) {
+          oq <- e$outeq
+          length(oq) == 1 && !is.na(oq) && !identical(as.character(oq), "1")
+        }, logical(1))
+        outeq_labels <- tolower(pm_output_label(vapply(err, function(e) as.character(e$outeq)[1], character(1))))
+        conflict <- explicit_outeq & outeq_labels != tolower(pm_output_label(outputs))
+        if (any(conflict)) {
+          conflict_names <- outputs[conflict]
+          conflict_outeqs <- vapply(err[conflict], function(e) as.character(e$outeq), character(1))
+          cli::cli_abort(c(
+            "x" = "The names in {.arg err} conflict with the {.arg outeq} given to the error models.",
+            "i" = "Conflicts (list name: outeq): {.val {paste0(conflict_names, ': ', conflict_outeqs)}}.",
+            "i" = "Use either the list names or {.arg outeq}, or make them agree."
+          ))
+        }
       } else {
         err_outeqs <- tolower(pm_err_labels(err))
         if (length(err) != length(outputs) || !setequal(err_outeqs, tolower(outputs))) {
@@ -1997,8 +2037,16 @@ PM_model <- R6::R6Class(
 
       routes <- metadata$routes
       route_kinds <- metadata$route_kinds
-      if (length(routes) > 0 && any(!route_kinds %in% c("bolus", "infusion"))) {
-        cli::cli_abort("Each DSL route must be declared as bolus or infusion.")
+      # A route declared without a kind (canonical `routes { oral -> central }`)
+      # accepts both bolus and infusion doses in pharmsol.
+      route_kinds[is.na(route_kinds)] <- ""
+      unknown_kind <- !route_kinds %in% c("bolus", "infusion", "")
+      if (length(routes) > 0 && any(unknown_kind)) {
+        bad_routes <- routes[unknown_kind]
+        cli::cli_abort(c(
+          "x" = "DSL route{?s} {.val {bad_routes}} {?has/have} an unsupported kind ({.val {route_kinds[unknown_kind]}}).",
+          "i" = "Routes must be bolus or infusion, or declared without a kind to accept both."
+        ))
       }
 
       covariates <- metadata$covariates
@@ -2042,8 +2090,8 @@ PM_model <- R6::R6Class(
         routes = routes,
         route_kinds = route_kinds,
         route_inputs = list(
-          bolus = routes[route_kinds == "bolus"],
-          infusion = routes[route_kinds == "infusion"]
+          bolus = routes[route_kinds %in% c("bolus", "")],
+          infusion = routes[route_kinds %in% c("infusion", "")]
         ),
         from_dsl = TRUE
       )
@@ -2226,6 +2274,22 @@ PM_model <- R6::R6Class(
     }
   ) # end private
 ) # end R6Class PM_model
+
+# Format a backend diagnostic for DSL text the user wrote. Line numbers in the
+# diagnostic refer to the user's own source, so the offending line is quoted.
+dsl_source_error_bullets <- function(message, dsl) {
+  if (grepl("multiple models", message, fixed = TRUE)) {
+    return(c(
+      "x" = "The DSL text defines more than one model.",
+      "i" = "{.fn PM_model$from_dsl} supports only one model per DSL string; pass each model separately."
+    ))
+  }
+  bullets <- dsl_error_bullets(message, list(src = strsplit(dsl, "\n", fixed = FALSE)[[1]]))
+  # drop the generic hint about generated blocks; it is meant for R-built models
+  bullets <- bullets[!grepl("Check the block this line came from", bullets, fixed = TRUE)]
+  names(bullets)[1] <- " "
+  c("x" = "DSL model preparation failed:", bullets)
+}
 
 PM_model$from_dsl <- function(dsl,
                               pri,
@@ -2469,6 +2533,17 @@ interp <- function(type = "lm") {
 
 # PLOT --------------------------------------------------------------------
 
+# Models defined from DSL text have no R equations to draw.
+dsl_model_plot_abort <- function() {
+  cli::cli_abort(
+    c(
+      "x" = "Plotting is not available for DSL-defined models (created with {.fn PM_model$from_dsl}).",
+      "i" = "Only models built with {.fn PM_model$new} can be plotted."
+    ),
+    call = NULL
+  )
+}
+
 #' @title Plot PM_model objects
 #' @description
 #' `r lifecycle::badge("stable")`
@@ -2558,12 +2633,15 @@ plot.PM_model <- function(x,
     eqns <- model$arg_list$eqn
     outs <- model$arg_list$out
   } else if (inherits(model, "PM_model")) {
-    if (model$model_list$name == "user") {
-      eqns <- model$arg_list$eqn
-      outs <- model$arg_list$out
-    } else {
+    if (isTRUE(model$model_list$from_dsl)) {
+      dsl_model_plot_abort()
+    }
+    outs <- model$arg_list$out
+    if (identical(model$model_list$type, "Analytical")) {
+      # the compartments come from the template; the outputs are the user's
       eqns <- get_found_model(model$arg_list$eqn)$arg_list$eqn
-      outs <- get_found_model(model$arg_list$eqn)$arg_list$out
+    } else {
+      eqns <- model$arg_list$eqn
     }
   } else {
     cli::cli_abort(c(
