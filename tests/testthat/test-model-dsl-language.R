@@ -337,7 +337,7 @@ testthat::test_that("every rejection is a structured error that names the fix", 
     error = function(e) e
   )
   testthat::expect_true(inherits(err, "rlang_error"))
-  testthat::expect_match(conditionMessage(err), "Only assignments are supported")
+  testthat::expect_match(conditionMessage(err), "Only assignments and if/else are supported")
 })
 
 testthat::test_that("a braced conditional block chooses between scalar values", {

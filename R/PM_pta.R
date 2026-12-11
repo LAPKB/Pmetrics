@@ -224,6 +224,14 @@ PM_pta <- R6::R6Class(
         }
 
         ########### new PTA calculation ##################
+        # The model's output order decides the default output.
+        model_outputs <- if (dataType == 0) {
+          pm_model_outputs_of(simdata$data)
+        } else if (dataType == 1) {
+          pm_model_outputs_of(simdata)
+        } else {
+          NULL
+        }
         # need to get it into a list of PMsim objects
         if (dataType == 0) { # PM_sim object
           if (inherits(simdata$data, "PM_simlist")) { # multiple sims
@@ -279,7 +287,7 @@ PM_pta <- R6::R6Class(
 
 
         pta <- private$make(
-          simdata = simdata,
+          simdata = structure(simdata, model_outputs = model_outputs),
           simlabels = simlabels,
           target = target,
           target_type = target_type,
@@ -333,6 +341,8 @@ PM_pta <- R6::R6Class(
         target <- list(target) # make a list
       }
 
+      # The model's output order, when known, decides the default output.
+      model_outputs <- attr(simdata, "model_outputs")
       # define some global variables
       n_reg <- length(simdata) # number of regimens
       n_sim <- sapply(simdata, function(x) length(unique(x$nsim))) # number of sims per regimen
@@ -434,7 +444,7 @@ PM_pta <- R6::R6Class(
       if (!is.null(outeq) && !all(pm_label_col(outeq) %in% available_outeq)) {
         cli::cli_abort(c("x" = "There are no simulated outputs for output {.val {outeq}}. Aborting."))
       }
-      outeq <- pm_resolve_labels(outeq, available_outeq)[1]
+      outeq <- pm_resolve_labels(outeq, available_outeq, order = model_outputs)[1]
 
       # filter and multiply free fraction; the output label is kept as is
       simdata <- purrr::map(1:n_reg, \(x) {

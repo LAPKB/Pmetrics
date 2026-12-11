@@ -1001,16 +1001,15 @@ PM_sim <- R6::R6Class(
           cli::cli_abort(c("x" = "No subjects to simulate."))
         }
         
-        # Outputs are matched by exact label, so an observation whose OUTEQ
-        # is not a model output (e.g. "CP" for `y[cp]`) can never be predicted.
-        model_outputs <- model_output_labels(model)
-        template_outputs <- pm_output_labels(template$outeq[template$evid == 0])
-        unknown_outputs <- setdiff(template_outputs, model_outputs)
-        if (length(model_outputs) > 0 && length(unknown_outputs) > 0) {
+        # INPUT and OUTEQ labels are matched exactly, and each dose needs a
+        # route of its kind (DUR = 0 bolus, DUR > 0 infusion). Checked here so
+        # the message names the label rather than a backend index.
+        label_problems <- pm_data_label_problems(model, template)
+        if (length(label_problems) > 0) {
           cli::cli_abort(c(
-            "x" = "OUTEQ {.val {unknown_outputs}} in the data {?is/are} not {?an output/outputs} of the model.",
-            "i" = "Model output{?s}: {.val {model_outputs}}. Labels are matched exactly, including case."
-          ))
+            "x" = "The simulation template does not match the model:",
+            stats::setNames(label_problems, rep("*", length(label_problems)))
+          ), call = NULL)
         }
         
         # if (!identical(sort(template_covnames), sort(mod_list$cov))) {
@@ -1655,7 +1654,8 @@ PM_sim <- R6::R6Class(
           mutate(outeq = pm_label_col(outeq), comp = as.character(comp))
         
         sim_res <- sim_res |>
-        arrange(.id, match(comp, comp_order), nsim, time, match(outeq, pm_sort_labels(outeq))) |>
+        arrange(.id, match(comp, comp_order), nsim, time,
+          match(outeq, pm_order_labels(outeq, model_output_labels(mod)))) |>
         select(-.id)
         
         # Observations are repeated for every compartment; keep one copy.
@@ -2261,7 +2261,7 @@ PM_sim <- R6::R6Class(
     simout$obs <- simout$obs |> includeExclude(include, exclude)
     
     # resolve the output label to plot; NULL selects the first output
-    outeq <- pm_resolve_labels(outeq, simout$obs$outeq)[1]
+    outeq <- pm_resolve_labels(outeq, simout$obs$outeq, order = pm_model_outputs_of(simout))[1]
     
     if (!missing(obs)) {
       if (!inherits(obs, c("PM_result", "PM_op"))) {

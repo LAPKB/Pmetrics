@@ -66,7 +66,7 @@ testthat::test_that("A label that reuses a variable name is an error", {
             compile = FALSE
         )
     }
-    testthat::expect_message(build(), "also used as a parameter")
+    testthat::expect_message(build(), "Output label \"ke\" is also a parameter")
 })
 
 testthat::test_that("An input driving both a bolus and an infusion keeps one label", {

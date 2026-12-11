@@ -57,8 +57,9 @@ pm_output_labels <- function(x) {
 # Resolve a user-supplied `outeq` (or `input`) selection against the labels
 # that exist. NULL selects the first available label. Unknown labels abort with
 # the list of labels that can be used.
-pm_resolve_labels <- function(selection, available, arg = "outeq", call = rlang::caller_env()) {
-  available <- pm_sort_labels(available)
+pm_resolve_labels <- function(selection, available, arg = "outeq", call = rlang::caller_env(),
+                              order = NULL) {
+  available <- pm_order_labels(available, order)
   if (is.null(selection) || length(selection) == 0) {
     if (length(available) == 0) {
       return(character(0))
@@ -78,6 +79,51 @@ pm_resolve_labels <- function(selection, available, arg = "outeq", call = rlang:
     )
   }
   selection
+}
+
+# Unique labels in the model's declared order (`order`, e.g. its outputs),
+# followed by any others in pm_sort_labels() order. With no model order this is
+# pm_sort_labels(). Numbered labels always come first, in numeric order.
+pm_order_labels <- function(x, order = NULL) {
+  x <- pm_sort_labels(x)
+  if (length(order) == 0) {
+    return(x)
+  }
+  # Numbered labels keep numeric order ("1" before "2", whatever the model
+  # declares first); named labels follow the model.
+  numbered <- grepl("^[0-9]+$", x)
+  named <- x[!numbered]
+  order <- as.character(order)
+  c(x[numbered], order[order %in% named], named[!named %in% order])
+}
+
+# The output labels of the model behind a simulation or result, in declaration
+# order, or NULL when no model is attached.
+pm_model_outputs_of <- function(x) {
+  model <- tryCatch(x$model, error = function(e) NULL)
+  if (!inherits(model, "PM_model")) {
+    return(NULL)
+  }
+  tryCatch(model_output_labels(model), error = function(e) NULL)
+}
+
+# The input labels of the model behind a simulation or result, in the order the
+# model first uses them, or NULL when no model is attached.
+pm_model_inputs_of <- function(x) {
+  model <- tryCatch(x$model, error = function(e) NULL)
+  if (!inherits(model, "PM_model")) {
+    return(NULL)
+  }
+  tryCatch({
+    if (!is.null(model$model_list$routes)) {
+      unique(as.character(model$model_list$routes))
+    } else {
+      unique(c(
+        eqn_route_inputs(model$arg_list$eqn, "bolus"),
+        eqn_route_inputs(model$arg_list$eqn, "infusion")
+      ))
+    }
+  }, error = function(e) NULL)
 }
 
 # Label of the output an error model in a legacy (slot-indexed) result applied

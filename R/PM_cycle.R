@@ -203,6 +203,12 @@ PM_cycle <- R6::R6Class(
 
       num_params <- nrow((config$parameters$parameters))
 
+      # For a posterior-only (POSTPROB) run, PMcore writes the log-likelihood
+      # in the cycle-0 `neg2ll` column, not -2 times it, so it is put on the
+      # same scale as the cycles of a normal run before AIC and BIC.
+      if (nrow(raw) > 0 && all(raw$cycle == 0)) {
+        raw$neg2ll <- -2 * raw$neg2ll
+      }
       aic <- 2 * num_params + raw$neg2ll
       names(aic) <- raw$cycle
       bic <- num_params * log(length(unique(op_raw$id))) + raw$neg2ll
@@ -277,6 +283,11 @@ PM_cycle <- R6::R6Class(
 
 
       status <- tail(cycle_data$status, 1)
+      # PMcore 0.30 writes a cycle-0 row for a posterior-only (POSTPROB) run.
+      # It has a likelihood but no cycles, so it is reported as a posterior.
+      if (nrow(raw) > 0 && all(raw$cycle == 0)) {
+        status <- "Posterior"
+      }
 
       res <- list(
         names = config$parameters$parameters$name,
@@ -753,13 +764,19 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
   }
 
   if (object$status == "Posterior") {
+    # A posterior run has no cycles; its objective row (if any) still gives
+    # the likelihood of the data under the prior.
+    obj <- object$objective
+    pick <- function(col) {
+      if (is.data.frame(obj) && col %in% names(obj) && nrow(obj) > 0) round(obj[[col]][1], digits) else NA
+    }
     ret <- list(
       cycle = 0,
       max_cycle = 0,
       status = "Posterior",
-      ll = NA,
-      aic = NA,
-      bic = NA,
+      ll = pick("neg2ll"),
+      aic = pick("aic"),
+      bic = pick("bic"),
       gamlam = NA,
       mean = NA,
       sd = NA,
@@ -778,17 +795,26 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
     cli::cli_abort(c("x" = "Cycle number exceeds maximum cycle number."))
   }
 
+  if (!cyc %in% object$objective$cycle) {
+    cli::cli_abort(c("x" = "There is no cycle {cyc}.", "i" = "Cycles: {.val {object$objective$cycle}}."))
+  }
+  # Rows are picked by cycle number, not position: cycle numbering need not
+  # start at 1.
+  obj_row <- match(cyc, object$objective$cycle)
+  stat_row <- function(tbl) {
+    round(tbl[match(cyc, tbl$cycle), , drop = FALSE], digits)
+  }
   ret <- list(
     cycle = cyc,
     max_cycle = max(object$objective$cycle),
     status = object$status,
-    ll = round(object$objective$neg2ll[cyc], digits),
-    aic = round(object$objective$aic[cyc], digits),
-    bic = round(object$objective$bic[cyc], digits),
+    ll = round(object$objective$neg2ll[obj_row], digits),
+    aic = round(object$objective$aic[obj_row], digits),
+    bic = round(object$objective$bic[obj_row], digits),
     gamlam = object$gamlam |> filter(cycle == cyc) |> mutate(value = round(value, digits)),
-    mean = round(object$mean[cyc, ], digits),
-    sd = round(object$sd[cyc, ], digits),
-    median = round(object$median[cyc, ], digits)
+    mean = stat_row(object$mean),
+    sd = stat_row(object$sd),
+    median = stat_row(object$median)
   )
   class(ret) <- c("summary.PM_cycle", "list")
   return(ret)
@@ -825,6 +851,11 @@ summary.PM_cycle <- function(object, cycle = NULL, digits = 3, ...) {
 print.summary.PM_cycle <- function(x, ...) {
   if (x$status == "Posterior") {
     cli::cli_inform(c("i" = "Posterior run, no cycles."))
+    if (!is.na(x$ll)) {
+      cli::cli_text("-2 x log-likelihood: {x$ll}")
+      cli::cli_text("AIC: {x$aic}")
+      cli::cli_text("BIC: {x$bic}")
+    }
     return(invisible(NULL))
   }
 
@@ -835,8 +866,8 @@ print.summary.PM_cycle <- function(x, ...) {
 
   cli::cli_text("Cycle number: {.blue {x$cycle}} of {.blue {x$max_cycle}}")
   cli::cli_text("Status: {.blue {x$status}}")
-  cli::cli_text("Log-likelihood: {.blue {x$ll}}")
-  cli::cli_text("AIC:: {.blue {x$aic}}")
+  cli::cli_text("-2 x log-likelihood: {.blue {x$ll}}")
+  cli::cli_text("AIC: {.blue {x$aic}}")
   cli::cli_text("BIC: {.blue {x$bic}}")
 
   for (i in seq_len(nrow(x$gamlam))) {

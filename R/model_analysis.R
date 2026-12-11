@@ -25,6 +25,7 @@ get_max_index <- function(fn_or_expr, targets) {
     if (is.call(expr) && identical(expr[[1]], as.name("["))) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
+        pm_check_single_index(expr)
         idx <- expr[[3]]
         if (is.numeric(idx) && length(idx) == 1) {
           return(as.integer(idx))
@@ -92,6 +93,7 @@ has_nonliteral_index <- function(fn_or_expr, targets) {
     if (is.call(expr) && identical(expr[[1]], as.name("["))) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
+        pm_check_single_index(expr)
         idx <- expr[[3]]
         # Inputs, outputs and compartments are indexed by label, which may
         # also be a bare name (`y[cp]`, `x[gut]`) or a string (`y["cp"]`).

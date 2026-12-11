@@ -71,20 +71,21 @@ mod_list <- list(
     ke <- CL / V # define here to make eqn simpler
   },
   eqn = function() {
-    dx[1] <- -ka * x[1]
+    dx[1] <- b[1] - ka * x[1]
     dx[2] <- rateiv[1] + ka * x[1] - (ke + k23) * x[2] + k32 * x[3]
     dx[3] <- k23 * x[2] - k32 * x[3]
     dx[4] <- x[1] / V
   },
   lag = function() {
-    tlag[1] <- lag1
+    lag[1] <- lag1
   },
   out = function() {
     y[1] <- x[1] / V
-    y[2] <- x[4] # AUC, not fitted to any data, not required
+    y[2] <- x[4] # AUC, not fitted to any data
   },
   err = list(
-    proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+    proportional(2, c(0.1, 0.15, 0, 0)), # applies to y[1]
+    additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2) # y[2] needs one too
   )
 )
 
@@ -459,7 +460,7 @@ are not used in the fitting, but do generate predictions.
 For example, this snippet is part of a model that calculates AUC:
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{eqn = function()\{
-  dx[1] = -ka * x[1]
+  dx[1] = b[1] - ka * x[1]
   dx[2] = rateiv[1] + ka * x[1] - ke * x[2]
   dx[3] = x[2] - x[3]
   dx[4] = x[1] / v
@@ -469,7 +470,8 @@ out = function()\{
   y[2] = x[4]
 \},
 err = list(
- proportional(2, c(0.1, 0.15, 0, 0))
+ proportional(2, c(0.1, 0.15, 0, 0)),
+ additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2)
 )
 }\if{html}{\out{</div>}}
 
@@ -477,14 +479,14 @@ If the data only contain observations for \code{y[1]}, i.e. the concentration
 of drug in the plasma compartment with \code{outeq = 1}, the model will
 use that information to optimize the parameter values, but will also
 generate predictions for \code{y[2]}, which is the AUC of the drug in compartment 1,
-even though there is no \code{outeq = 2} in the data. There is only one \code{err}
-equation since there is only one source of observations: plasma concentration.
+even though there is no \code{outeq = 2} in the data.
 AUC (\code{y[2]}) is not fitted to any observations; it is a calculation based on
-the model state, given the optimized parameter values. It's not required, but
-shown here for illustrative purposes.}
-      \item{\code{err}}{An unnamed list of error models, one for each output with
-observations, i.e. each output label that appears in the \code{outeq} column of
-the data.
+the model state, given the optimized parameter values. Every output still
+needs an error model, so \code{y[2]} has one, fixed because no data inform it.}
+      \item{\code{err}}{A list of error models, exactly one for each output equation
+in the \code{out} block, including outputs with no observations in the data
+(such as an AUC). An output without observations still needs an error
+model, but its values do not affect the fit.
 Each error model is defined by the \code{\link[=proportional]{proportional()}} creator or
 the \code{\link[=additive]{additive()}} creator, relative to the observation error.
 For example, if there are three output equations corresponding to three
@@ -505,7 +507,9 @@ a different assay with different error characteristics. Each error model applies
 to the output named by its \code{outeq}, not to its position in the list. \code{outeq}
 defaults to \code{1}, so it can be left out only for an output labelled \code{1}. For a
 named output, give the name, e.g. \code{proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")}
-for \code{y[cp]}.}
+for \code{y[cp]}. Alternatively, name the list elements by output label, e.g.
+\code{err = list(cp = proportional(2, c(0.1, 0.15, 0, 0)))}. If an element has
+both a name and an explicit \code{outeq}, they must name the same output.}
       \item{\code{solver}}{Optional ODE solver for user-defined ODE models.
 Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
 This is ignored for analytical library models.}

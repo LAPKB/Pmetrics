@@ -97,8 +97,7 @@ testthat::test_that("a compartment name must not reuse a variable or reserved na
     err = list(proportional(2, c(0.1, 0.1, 0, 0))),
     compile = FALSE
   ))
-  testthat::expect_true(any(grepl("compartment", msgs)))
-  testthat::expect_true(any(grepl("ka", msgs)))
+  testthat::expect_true(any(grepl("Compartment x[ka] has the same name as a parameter", msgs, fixed = TRUE)))
 
   # `x[x2]` would render as the same DSL state as `x[2]`.
   msgs <- testthat::capture_messages(PM_model$new(

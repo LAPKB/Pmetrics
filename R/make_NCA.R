@@ -101,8 +101,10 @@ make_NCA <- function(x, postPred = FALSE, include, exclude, input = NULL, icen =
   post <- PM_upgrade(x$post$data)
 
   # inputs and outputs are labels; NULL selects the first label in the data
-  input <- pm_resolve_labels(input, mdata$input[mdata$evid != 0], arg = "input")[1]
-  outeq <- pm_resolve_labels(outeq, mdata$outeq[mdata$evid == 0])[1]
+  input <- pm_resolve_labels(input, mdata$input[mdata$evid != 0], arg = "input",
+    order = pm_model_inputs_of(x))[1]
+  outeq <- pm_resolve_labels(outeq, mdata$outeq[mdata$evid == 0],
+    order = pm_model_outputs_of(x))[1]
 
   timeFilter <- function(idkeep, thisStartTime, thisEndTime) {
     dataSub <- mdata |> filter(id == idkeep & time >= thisStartTime & time <= thisEndTime)

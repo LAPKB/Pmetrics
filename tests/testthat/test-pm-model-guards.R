@@ -218,10 +218,17 @@ testthat::test_that("PM_model$fit preflight checks prevent malformed runs", {
   infusion_data <- make_infusion_data()
 
   mod_missing_bolus <- make_minimal_ode_model(with_bolus = FALSE, with_infusion = TRUE)
-  expect_null(mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE))
+  # A dose whose route kind the model lacks is an error naming the input.
+  expect_error(
+    mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE),
+    "given as a bolus"
+  )
 
   mod_missing_infusion <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = FALSE)
-  expect_null(mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE))
+  expect_error(
+    mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE),
+    "given as an infusion"
+  )
 
   mod_missing_cov <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = TRUE, with_cov = TRUE)
   expect_null(mod_missing_cov$fit(data = bolus_data, cycles = 1, quiet = TRUE))

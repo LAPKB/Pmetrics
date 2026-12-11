@@ -88,7 +88,7 @@ testthat::test_that("PM_model$from_dsl validates Pmetrics settings", {
       err = list(wrong = proportional(1, c(0.1, 0, 0, 0))),
       quiet = TRUE
     ),
-    "must match the DSL outputs"
+    "one error model for each DSL output"
   )
 })
 

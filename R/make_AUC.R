@@ -89,7 +89,13 @@ make_AUC <- function(
     ), which = TRUE) > 0
   ) # will be all zeros except matching class, undefined if none
 
+  model_outputs <- NULL
   if (length(data_class) > 0) { # there was a match
+    model_outputs <- switch(data_class,
+      pm_model_outputs_of(data),
+      pm_model_outputs_of(data$data),
+      NULL
+    )
     data2 <- switch(data_class,
       pm_upgrade_sim_data(data)$obs, # PM_sim_data (an older one gets labels)
       data$obs, # PM_sim
@@ -133,7 +139,7 @@ make_AUC <- function(
   }
   data2 <- PM_upgrade(data2)
   data2$outeq <- pm_label_col(data2$outeq) # outputs are labels
-  outeq <- pm_resolve_labels(outeq, data2$outeq)
+  outeq <- pm_resolve_labels(outeq, data2$outeq, order = model_outputs)
   if (!"occasion" %in% names(data2)) data2$occasion <- 1
   if (!"icen" %in% names(data2)) data2$icen <- "median" # add icen if missing
   if (is.null(include)) include <- unique(data2[[group]])

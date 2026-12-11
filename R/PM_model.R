@@ -74,20 +74,21 @@
 #'     ke <- CL / V # define here to make eqn simpler
 #'   },
 #'   eqn = function() {
-#'     dx[1] <- -ka * x[1]
+#'     dx[1] <- b[1] - ka * x[1]
 #'     dx[2] <- rateiv[1] + ka * x[1] - (ke + k23) * x[2] + k32 * x[3]
 #'     dx[3] <- k23 * x[2] - k32 * x[3]
 #'     dx[4] <- x[1] / V
 #'   },
 #'   lag = function() {
-#'     tlag[1] <- lag1
+#'     lag[1] <- lag1
 #'   },
 #'   out = function() {
 #'     y[1] <- x[1] / V
-#'     y[2] <- x[4] # AUC, not fitted to any data, not required
+#'     y[2] <- x[4] # AUC, not fitted to any data
 #'   },
 #'   err = list(
-#'     proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+#'     proportional(2, c(0.1, 0.15, 0, 0)), # applies to y[1]
+#'     additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2) # y[2] needs one too
 #'   )
 #' )
 #'
@@ -404,7 +405,7 @@ PM_model <- R6::R6Class(
     #' For example, this snippet is part of a model that calculates AUC:
     #' ```
     #' eqn = function(){
-    #'   dx[1] = -ka * x[1]
+    #'   dx[1] = b[1] - ka * x[1]
     #'   dx[2] = rateiv[1] + ka * x[1] - ke * x[2]
     #'   dx[3] = x[2] - x[3]
     #'   dx[4] = x[1] / v
@@ -414,22 +415,23 @@ PM_model <- R6::R6Class(
     #'   y[2] = x[4]
     #' },
     #' err = list(
-    #'  proportional(2, c(0.1, 0.15, 0, 0))
+    #'  proportional(2, c(0.1, 0.15, 0, 0)),
+    #'  additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2)
     #' )
     #' ```
     #' If the data only contain observations for `y[1]`, i.e. the concentration
     #' of drug in the plasma compartment with `outeq = 1`, the model will
     #' use that information to optimize the parameter values, but will also
     #' generate predictions for `y[2]`, which is the AUC of the drug in compartment 1,
-    #' even though there is no `outeq = 2` in the data. There is only one `err`
-    #' equation since there is only one source of observations: plasma concentration.
+    #' even though there is no `outeq = 2` in the data.
     #' AUC (`y[2]`) is not fitted to any observations; it is a calculation based on
-    #' the model state, given the optimized parameter values. It's not required, but
-    #' shown here for illustrative purposes.
+    #' the model state, given the optimized parameter values. Every output still
+    #' needs an error model, so `y[2]` has one, fixed because no data inform it.
     #'
-    #' @param err An unnamed list of error models, one for each output with
-    #' observations, i.e. each output label that appears in the `outeq` column of
-    #' the data.
+    #' @param err A list of error models, exactly one for each output equation
+    #' in the `out` block, including outputs with no observations in the data
+    #' (such as an AUC). An output without observations still needs an error
+    #' model, but its values do not affect the fit.
     #' Each error model is defined by the [proportional()] creator or
     #' the [additive()] creator, relative to the observation error.
     #' For example, if there are three output equations corresponding to three
@@ -449,7 +451,9 @@ PM_model <- R6::R6Class(
     #' to the output named by its `outeq`, not to its position in the list. `outeq`
     #' defaults to `1`, so it can be left out only for an output labelled `1`. For a
     #' named output, give the name, e.g. `proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")`
-    #' for `y[cp]`.
+    #' for `y[cp]`. Alternatively, name the list elements by output label, e.g.
+    #' `err = list(cp = proportional(2, c(0.1, 0.15, 0, 0)))`. If an element has
+    #' both a name and an explicit `outeq`, they must name the same output.
     #
     #' @param solver Optional ODE solver for user-defined ODE models.
     #' Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
@@ -542,6 +546,8 @@ PM_model <- R6::R6Class(
           ))
         }
       }
+
+      self$arg_list$err <- pm_bind_err_names(self$arg_list$err)
 
       msg <- NULL
 
@@ -774,10 +780,12 @@ PM_model <- R6::R6Class(
         msg <- c(msg, "There must be one error model for each output equation.")
       }
       # A bare label such as `y[cp]` must not reuse a variable name.
-      label_conflicts <- label_name_conflicts(self$arg_list)
-      if (length(label_conflicts) > 0) {
-        msg <- c(msg, "Input, output or compartment label{?s} {.val {label_conflicts}} {?is/are} also used as a parameter, covariate, variable or reserved name. Rename one of them.")
-      }
+      label_conflicts <- label_name_conflicts(
+        self$arg_list,
+        pm_template_aliases(if (identical(type, "Analytical")) model_template$name else NULL),
+        pm_template_states(if (identical(type, "Analytical")) model_template$name else NULL)
+      )
+      msg <- c(msg, label_conflicts)
       # Validate the output each error model is declared for. R-defined models
       # declare outputs as `y[label]`, and error models name that label.
       if (!is.null(self$arg_list$err) && length(self$arg_list$err) > 0) {
@@ -1155,45 +1163,6 @@ PM_model <- R6::R6Class(
 
       #### checks
 
-      # bolus and infusions
-      if (self$model_list$type == "ODE") { # only need to check these for ODE models
-        data_inputs <- as.character(data$standard_data$input)
-        bolus <- unique(data_inputs[data$standard_data$dur == 0]) |> purrr::discard(~ is.na(.x))
-        infusion <- unique(data_inputs[data$standard_data$dur > 0]) |> purrr::discard(~ is.na(.x))
-        if (length(bolus) > 0) {
-          model_bolus <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$bolus
-          } else {
-            eqn_route_inputs(self$arg_list$eqn, "bolus")
-          }
-          missing_bolus <- setdiff(bolus, model_bolus)
-          if (length(missing_bolus) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Bolus input(s) {paste(missing_bolus, collapse = ', ')} {?is/are} missing from the model equations. Use {.code b[j]} or {.code bolus[j]}, for example, to represent bolus inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-        if (length(infusion) > 0) {
-          model_infusion <- if (isTRUE(self$model_list$from_dsl)) {
-            self$model_list$route_inputs$infusion
-          } else {
-            eqn_route_inputs(self$arg_list$eqn, "infusion")
-          }
-          missing_infusion <- setdiff(infusion, model_infusion)
-          if (length(missing_infusion) > 0) {
-            if (isTRUE(self$model_list$from_dsl)) {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model.")
-            } else {
-              msg <- c(msg, "Infusion input(s) {paste(missing_infusion, collapse = ', ')} {?is/are} missing from the model equations. Use {.code r[j]} or {.code rateiv[j]}, for example, to represent infusion inputs in the equations.")
-            }
-            run_error <- run_error + 1
-          }
-        }
-      }
-
       # covariates
       modelCov <- self$model_list$covariates
       if (length(modelCov) > 0) {
@@ -1240,6 +1209,16 @@ PM_model <- R6::R6Class(
         exclude <- NA
       }
       data_filtered <- data$standard_data |> includeExclude(include, exclude)
+
+      # INPUT and OUTEQ labels, and the route kind of each dose, of the
+      # subjects being fitted; the backend would only report a 0-based index.
+      label_problems <- pm_data_label_problems(self, data_filtered)
+      if (length(label_problems) > 0) {
+        cli::cli_abort(c(
+          "x" = "The data do not match the model:",
+          stats::setNames(label_problems, rep("*", length(label_problems)))
+        ), call = NULL)
+      }
 
       if (nrow(data_filtered) == 0) {
         msg <- c(msg, "No subjects remained after filtering.")
@@ -1663,6 +1642,16 @@ PM_model <- R6::R6Class(
         cli::cli_abort(c("x" = "theta must have the same number of columns as the number of parameters."))
       }
 
+      # INPUT and OUTEQ labels, and the route kind of each dose, are checked
+      # here so a mismatch names the label instead of a backend index.
+      label_problems <- pm_data_label_problems(self, data$standard_data)
+      if (length(label_problems) > 0) {
+        cli::cli_abort(c(
+          "x" = "The data do not match the model:",
+          stats::setNames(label_problems, rep("*", length(label_problems)))
+        ), call = NULL)
+      }
+
       # Validate that all model covariates are present as columns in the
       # template data. Missing covariates would cause a Rust panic in
       # `fetch_cov!` and crash the R session, so abort early with a
@@ -2064,33 +2053,23 @@ PM_model <- R6::R6Class(
       names(pri) <- parameters
 
       outputs <- metadata$outputs
+      # A list name is the output label; it must agree with an explicit outeq.
+      err <- pm_bind_err_names(err)
       err_names <- names(err)
-      has_err_names <- !is.null(err_names) && any(nzchar(err_names))
-      if (has_err_names) {
-        # Output labels are matched exactly, including case: `cp` and `CP`
-        # are different outputs.
-        if (any(!nzchar(err_names)) || anyDuplicated(err_names)) {
-          cli::cli_abort("When named, every value in {.arg err} must have a unique output name.")
-        }
-        missing_err <- outputs[!outputs %in% err_names]
-        extra_err <- err_names[!err_names %in% outputs]
-        if (length(missing_err) > 0 || length(extra_err) > 0) {
-          cli::cli_abort(c(
-            "Names in {.arg err} must match the DSL outputs exactly, including case.",
-            "i" = "DSL outputs: {.val {outputs}}."
-          ))
-        }
-        err <- err[match(outputs, err_names)]
-      } else {
-        err_outeqs <- pm_err_labels(err)
-        if (length(err) != length(outputs) || anyDuplicated(err_outeqs) || !setequal(err_outeqs, outputs)) {
-          cli::cli_abort(c(
-            "{.arg err} must define one error model for each DSL output, matched exactly by {.arg outeq}.",
-            "i" = "DSL outputs: {.val {outputs}}."
-          ))
-        }
-        err <- err[match(outputs, err_outeqs)]
+      if (!is.null(err_names) && anyDuplicated(err_names[nzchar(err_names)])) {
+        cli::cli_abort("Each name in {.arg err} must be a different output.")
       }
+      # Output labels are matched exactly, including case: `cp` and `CP` are
+      # different outputs.
+      err_outeqs <- pm_err_labels(err)
+      if (length(err) != length(outputs) || anyDuplicated(err_outeqs) || !setequal(err_outeqs, outputs)) {
+        cli::cli_abort(c(
+          "{.arg err} must define one error model for each DSL output, matched exactly (including case) by name or {.arg outeq}.",
+          "i" = "DSL outputs: {.val {outputs}}.",
+          "i" = "Error models given for: {.val {err_outeqs}}."
+        ))
+      }
+      err <- err[match(outputs, err_outeqs)]
       for (i in seq_along(err)) err[[i]]$outeq <- outputs[[i]]
       names(err) <- outputs
 
@@ -2377,7 +2356,9 @@ validate_ode_solver <- function(solver) {
 #' Labels are matched by name, never by position. Defaults to `1`.
 #' @export
 additive <- function(initial, coeff, fixed = FALSE, outeq = 1) {
-  PM_err$new(type = "additive", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
+  e <- PM_err$new(type = "additive", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
+  e$outeq_given <- !missing(outeq)
+  e
 }
 
 
@@ -2395,7 +2376,9 @@ additive <- function(initial, coeff, fixed = FALSE, outeq = 1) {
 #' Labels are matched by name, never by position. Defaults to `1`.
 #' @export
 proportional <- function(initial, coeff, fixed = FALSE, outeq = 1) {
-  PM_err$new(type = "proportional", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
+  e <- PM_err$new(type = "proportional", initial = initial, coeff = coeff, fixed = fixed, outeq = outeq)
+  e$outeq_given <- !missing(outeq)
+  e
 }
 
 PM_err <- R6::R6Class(
@@ -2411,6 +2394,9 @@ PM_err <- R6::R6Class(
     fixed = NULL,
     #' @field outeq The output equation the error model applies to, as supplied.
     outeq = NULL,
+    #' @field outeq_given `TRUE` when `outeq` was passed explicitly rather than
+    #' left at its default.
+    outeq_given = TRUE,
     initialize = function(type, initial, coeff, fixed, outeq = 1) {
       self$type <- type
       self$initial <- initial
@@ -2475,6 +2461,51 @@ pm_err_flatten <- function(e, position) {
 # Canonical output labels for a list of error models, in declaration order.
 pm_err_labels <- function(err) {
   vapply(seq_along(err), function(i) pm_err_label(err[[i]], i), character(1))
+}
+
+# Bind the names of a named `err` list to the error models' outputs. A name is
+# the output label, so `err = list(cp = additive(...))` applies to `cp`. When an
+# error model also gives `outeq` explicitly and it names another output, the
+# two disagree and neither can be preferred silently. Returns `err` with each
+# named element's `outeq` set to its name (cloned, so the caller's objects are
+# not changed).
+pm_bind_err_names <- function(err) {
+  if (!is.list(err) || inherits(err, "R6")) {
+    return(err)
+  }
+  nms <- names(err)
+  if (is.null(nms) || !any(nzchar(nms))) {
+    return(err)
+  }
+  conflicts <- character(0)
+  for (i in seq_along(err)) {
+    e <- err[[i]]
+    if (!nzchar(nms[i]) || !inherits(e, "PM_err")) {
+      next
+    }
+    # An error model saved before `outeq_given` existed cannot say whether its
+    # outeq was chosen; its old default of 1 is not treated as a choice.
+    given <- if ("outeq_given" %in% names(e)) isTRUE(e$outeq_given) else !identical(pm_label_col(e$outeq), "1")
+    explicit <- given && "outeq" %in% names(e) && !is.null(e$outeq)
+    if (explicit && !identical(pm_label_col(e$outeq), nms[i])) {
+      conflicts <- c(conflicts, sprintf(
+        "`err` element \"%s\" has outeq = \"%s\".", nms[i], pm_label_col(e$outeq)
+      ))
+      next
+    }
+    e <- e$clone()
+    e$outeq <- nms[i]
+    if ("outeq_given" %in% names(e)) e$outeq_given <- TRUE
+    err[[i]] <- e
+  }
+  if (length(conflicts) > 0) {
+    cli::cli_abort(c(
+      "x" = "The name of an error model in {.arg err} and its {.arg outeq} name different outputs.",
+      stats::setNames(conflicts, rep("*", length(conflicts))),
+      "i" = "Give the output once: either name the list element or set {.arg outeq}, or make them the same."
+    ), call = NULL)
+  }
+  err
 }
 
 #' @title Primary parameter values

@@ -330,7 +330,9 @@ PM_opt <- R6::R6Class(
       }
 
       # resolve the output label; NULL selects the first simulated output
-      outeq <- pm_resolve_labels(outeq, simdata$data$obs$outeq)[1]
+      outeq <- pm_resolve_labels(outeq, simdata$data$obs$outeq,
+        order = pm_model_outputs_of(simdata$data)
+      )[1]
 
       # get the assay error from the model, matched by output label
       err <- simdata$data$model$model_list$err
