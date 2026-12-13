@@ -38,9 +38,9 @@ the Pmetrics parameter ranges and error models.
 
 \code{dsl} is one character string containing the model source. Route and output
 labels declared in the DSL are the labels Pmetrics expects in the data's
-\code{INPUT} and \code{OUTEQ} columns. Purely numeric identifiers in the data are
-canonicalised to the \code{input_n} / \code{outeq_n} form pharmsol requires, so
-\code{INPUT = 1} matches a route declared as \code{input_1}.
+\code{INPUT} and \code{OUTEQ} columns, matched by exact name. A numeric identifier is
+a plain label, so \code{INPUT = 1} matches a route declared as \code{1} and
+\code{OUTEQ = cp} matches an output declared as \code{cp}.
 
 \strong{Some notes on the example at the end of this help page:}
 \itemize{
@@ -71,20 +71,21 @@ mod_list <- list(
     ke <- CL / V # define here to make eqn simpler
   },
   eqn = function() {
-    dx[1] <- -ka * x[1]
+    dx[1] <- b[1] - ka * x[1]
     dx[2] <- rateiv[1] + ka * x[1] - (ke + k23) * x[2] + k32 * x[3]
     dx[3] <- k23 * x[2] - k32 * x[3]
     dx[4] <- x[1] / V
   },
   lag = function() {
-    tlag[1] <- lag1
+    lag[1] <- lag1
   },
   out = function() {
     y[1] <- x[1] / V
-    y[2] <- x[4] # AUC, not fitted to any data, not required
+    y[2] <- x[4] # AUC, not fitted to any data
   },
   err = list(
-    proportional(2, c(0.1, 0.15, 0, 0)) # only applies to y[1]
+    proportional(2, c(0.1, 0.15, 0, 0)), # applies to y[1]
+    additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2) # y[2] needs one too
   )
 )
 
@@ -150,6 +151,8 @@ R code is permissible. They take this form:
 
 Note the comma separating the creator functions, "\verb{c(}" to open the vector and "\verb{)}" to close the vector.
 Names are case-insensitive and are converted to lowercase for Rust.
+Input and output labels (see \code{eqn} and \code{out}) are the exception: they
+keep their case, because they must match the data exactly.
 \item \strong{Functions} define the other parts of the model, including \emph{secondary (global)
 equations}, \emph{model equations} (e.g. ODEs), \emph{lag time}, \emph{bioavailability}, \emph{initial conditions},
 and \emph{outputs}. These parts of the model are defined as R functions without arguments,
@@ -166,7 +169,8 @@ but whose body contains any permissible R code.
 
 Note the absence of arguments between the "\verb{()}", the opening curly brace "\verb{\{}" to start
 the function body and the closing curly brace "\verb{\}}" to end the body.
-Again, all R code will be converted to lowercase prior to translation into Rust.
+Again, all R code will be converted to lowercase prior to translation into Rust,
+except input and output labels such as \code{CP} in \code{y[CP]}, which keep their case.
 }
 
 \strong{Important:} All models must have \code{pri}, \code{eqn}, \code{out}, and \code{err} blocks.
@@ -299,16 +303,32 @@ here is a code snippet illustrating the inclusion of the required parameter.
 Use the following notation in equations:
 \itemize{
 \item \code{dx[i]} for the change in amount with respect to time (i.e., \eqn{dx/dt}),
-where \code{i} is the compartment number,
-\item \code{x[i]} for the compartment amount, where \code{i} is the compartment number.
+where \code{i} is the compartment label,
+\item \code{x[i]} for the compartment amount. The compartment label \code{i} is a number
+such as \code{x[2]} or a bare name such as \code{x[gut]}, and the two can be mixed.
+\code{x[2]} is the compartment labelled \code{"2"}. A name must not also be a
+parameter, covariate or variable. Simulation output reports compartments
+by these labels (the \code{comp} column). Analytical models have numbered
+compartments only.
+
+For example,
+
+\if{html}{\out{<div class="sourceCode">}}\preformatted{eqn = function() \{
+ dx[gut] = -ka * x[gut] + B[oral]
+ dx[central] = ka * x[gut] + R[iv] - ke * x[central]
+\}
+}\if{html}{\out{</div>}}
 \item \code{rateiv[j]} or \code{R[j]} for the infusion rate of input \code{j}, where \code{j} is
-the input number in the data. An infusion may be a standalone additive term
+the input label: a number such as \code{1} or a bare name such as \code{iv}. It is
+matched exactly, including case, against the \code{input} column of the data,
+and a name must not also be a parameter, covariate or variable. An infusion may be a standalone additive term
 or one exact product with a scale, such as \code{R[1] * iv_scale}. The scale is
 evaluated continuously in the differential equation.
 \item \code{B[j]} or \code{bolus[j]} for a bolus input. A bolus may be a standalone
 additive term or one exact product with a scale, such as \code{B[1] * v}.
 The scale is applied to the bolus dose and does not affect an infusion with
-the same input number.
+the same input label. For example, \code{B[oral]} is a bolus given with
+\code{input = oral} in the data.
 
 For example,
 
@@ -334,7 +354,8 @@ to global availability when defined in \code{sec}. They can be added to either
 The function must have no arguments,
 and the equations must be defined
 in R syntax The equations must be defined in the form of
-\code{lag[i] = par}, where \code{lag[i]} is the lag for drug (input) \code{i} and
+\code{lag[i] = par}, where \code{lag[i]} is the lag for input label \code{i} (a number,
+or a name such as \code{lag[oral]}; see \code{eqn}) and
 \code{par} is the lag parameter used in the \code{pri} block.
 
 For example, if
@@ -350,7 +371,9 @@ As for \code{eqn}, additional equations in R code can be defined in this block,
 but will only be available within the \code{lag} block.}
       \item{\code{fa}}{A function defining the bioavailability (fraction absorbed) equations,
 similar to \code{lag}. The \code{lag} and \code{fa} blocks also apply to analytical bolus
-models; they are not valid for analytical infusion-only models.
+models; they are not valid for analytical infusion-only models. Analytical
+models have a single dose input, labelled \code{1}, so only \code{lag[1]} and \code{fa[1]}
+apply to them.
 
 Effect functions for combination drug action are also available, anywhere an
 expression is allowed. They compute an effect from supplied coefficients and
@@ -401,9 +424,12 @@ in R syntax.
 
 Use the following notation in equations:
 \itemize{
-\item \code{y[i]} for the predicted value, where \code{i} is the output equation number,
-typically corresponding to an observation with \code{outeq = i} in the data, but not
-always (see \strong{Note} below).
+\item \code{y[i]} for the predicted value of output \code{i}. The label \code{i} is a number
+such as \code{y[1]} or a bare name such as \code{y[cp]}, and it matches observations
+with \code{outeq = i} in the data. Labels are matched exactly, including case,
+so \code{y[cp]} does not match \code{outeq = CP}, and \code{y[1]} does not match
+\code{outeq = 01}. A name must not also be a parameter, covariate or variable.
+Not every output needs observations (see \strong{Note} below).
 \item \code{x[j]} for the compartment amount, where \code{j} is the compartment number.
 }
 
@@ -424,6 +450,9 @@ For example,
 This assumes \code{V}, \code{Vp}, and \code{Vm} are either primary parameters or defined in the
 \code{sec} block.
 
+Outputs can be named instead. With \code{y[cp] = x[1]/V}, the data use
+\code{outeq = cp} and the error model is \code{proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")}.
+
 \strong{Note} that as of Pmetrics 3.0.0, you can have more output equations
 than values for \code{outeq} in the data. This is not possible with prior
 versions of Pmetrics. Outputs without corresponding observations
@@ -431,7 +460,7 @@ are not used in the fitting, but do generate predictions.
 For example, this snippet is part of a model that calculates AUC:
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{eqn = function()\{
-  dx[1] = -ka * x[1]
+  dx[1] = b[1] - ka * x[1]
   dx[2] = rateiv[1] + ka * x[1] - ke * x[2]
   dx[3] = x[2] - x[3]
   dx[4] = x[1] / v
@@ -441,7 +470,8 @@ out = function()\{
   y[2] = x[4]
 \},
 err = list(
- proportional(2, c(0.1, 0.15, 0, 0))
+ proportional(2, c(0.1, 0.15, 0, 0)),
+ additive(1, c(0, 0, 0, 0), fixed = TRUE, outeq = 2)
 )
 }\if{html}{\out{</div>}}
 
@@ -449,14 +479,14 @@ If the data only contain observations for \code{y[1]}, i.e. the concentration
 of drug in the plasma compartment with \code{outeq = 1}, the model will
 use that information to optimize the parameter values, but will also
 generate predictions for \code{y[2]}, which is the AUC of the drug in compartment 1,
-even though there is no \code{outeq = 2} in the data. There is only one \code{err}
-equation since there is only one source of observations: plasma concentration.
+even though there is no \code{outeq = 2} in the data.
 AUC (\code{y[2]}) is not fitted to any observations; it is a calculation based on
-the model state, given the optimized parameter values. It's not required, but
-shown here for illustrative purposes.}
-      \item{\code{err}}{An unammed vector of error models for each of the output equations
-with observations, i.e. those that have an \code{outeq} number associated with them in
-the data.
+the model state, given the optimized parameter values. Every output still
+needs an error model, so \code{y[2]} has one, fixed because no data inform it.}
+      \item{\code{err}}{A list of error models, exactly one for each output equation
+in the \code{out} block, including outputs with no observations in the data
+(such as an AUC). An output without observations still needs an error
+model, but its values do not affect the fit.
 Each error model is defined by the \code{\link[=proportional]{proportional()}} creator or
 the \code{\link[=additive]{additive()}} creator, relative to the observation error.
 For example, if there are three output equations corresponding to three
@@ -473,9 +503,13 @@ could be defined as:
 This defines the first two output equations to have proportional error
 with initial values of 2 and 3, respectively, and the third output equation
 to have additive error with initial value of 1. Each output is measured by
-a different assay with different error characteristics. Note that you must specify
-which outeq corresponds to the values, with a default \code{outeq = 1}, which is not required
-if there is only one output equation.}
+a different assay with different error characteristics. Each error model applies
+to the output named by its \code{outeq}, not to its position in the list. \code{outeq}
+defaults to \code{1}, so it can be left out only for an output labelled \code{1}. For a
+named output, give the name, e.g. \code{proportional(2, c(0.1, 0.15, 0, 0), outeq = "cp")}
+for \code{y[cp]}. Alternatively, name the list elements by output label, e.g.
+\code{err = list(cp = proportional(2, c(0.1, 0.15, 0, 0)))}. If an element has
+both a name and an explicit \code{outeq}, they must name the same output.}
       \item{\code{solver}}{Optional ODE solver for user-defined ODE models.
 Supported values are "BDF", "TRBDF2", "ESDIRK34", and "TSIT45".
 This is ignored for analytical library models.}

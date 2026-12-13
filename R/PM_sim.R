@@ -31,13 +31,15 @@ PM_sim <- R6::R6Class(
     #'    specified when the simulation was run.
     #'    - *time* Time of the simulated observation.
     #'    - *out* The simulated observation.
-    #'    - *outeq* The output equation number.
+    #'    - *outeq* The output label (character), matching an output declared in
+    #'    the model, e.g. `"1"` for `y[1]` or `"cp"` for `y[cp]`.
     #' * **amt** Compartment amounts for each simulated template as a data frame with these columns:
     #'   - *id* As for `obs`.
     #'   - *nsim* As for `obs`.
     #'   - *time* As for `obs`.
     #'   - *out* The simulated amount.
-    #'   - *comp* The compartment number that contains the `out` amount.
+    #'   - *comp* The label of the compartment that contains the `out` amount:
+    #'   `"2"` for `x[2]`, `"gut"` for `x[gut]` (character).
     #' * **parValues**  A data frame with retained simulated parameter
     #' values after discarding any due to truncation limits. The data frame has these columns:
     #'   - *id* This column is only present if `usePost = TRUE`, since in that case
@@ -469,7 +471,7 @@ PM_sim <- R6::R6Class(
     #' `noise = list(out = list(coeff = c(0.1, 0.1))` or `noise = list(dose = list(coeff = c(5, 0.15, -0.01, 0.003)))`.
     #' * **filter** Optional. A quoted expression to filter the data. For example,
     #' `noise = list(dose = list(c(0.1, 0.1), filter = "dose > 0.1"))` or
-    #' `noise = list(out = list(c(0.05, 0.15), filter = "outeq == 1 & time < 120"))`.
+    #' `noise = list(out = list(c(0.05, 0.15), filter = "outeq == '1' & time < 120"))`.
     #' * **mode** Optional. The mode (method) of the noise. Default is `add`. Options are `add` or `exp`.
     #'    - `add` An additive noise model. The new value is generated as
     #'    `value + noise`, where noise is a random number from a normal distribution,
@@ -614,10 +616,10 @@ PM_sim <- R6::R6Class(
             # class methods. Models stored inside saved `PM_result` objects may
             # carry outdated methods (R6 serializes method closures), so using
             # them directly can invoke removed functions.
-            model <- PM_model$new(poppar$model, compile = FALSE)
+            model <- PM_model$new(poppar$model, compile = FALSE, quiet = quiet)
             msg <- c(msg, "Model obtained from {.arg PM_result}.")
           } else {
-            model <- PM_model$new(model, compile = FALSE) # compile later
+            model <- PM_model$new(model, compile = FALSE, quiet = quiet) # compile later
           }
           
           if (missing(data)) {
@@ -745,7 +747,7 @@ PM_sim <- R6::R6Class(
           # Always reconstruct through PM_model$new so the model uses the current
           # class methods. Models supplied from saved objects may carry outdated
           # methods (R6 serializes method closures).
-          model <- PM_model$new(model, compile = FALSE) # compile later
+          model <- PM_model$new(model, compile = FALSE, quiet = quiet) # compile later
           
           if (missing(data)) {
             data <- "data.csv"
@@ -977,7 +979,6 @@ PM_sim <- R6::R6Class(
         mod_npar <- length(mod_list$parameters) # number of random parameters
         # mod_nfix <- sum(map(mod_list$pri, \(x) x$mode == "constant") |> unlist()) # number of constant parameters
         # mod_nranfix <- sum(map(mod_list$pri, \(x) x$mode == "fixed") |> unlist()) # number of random but fixed parameters
-        mod_numeqt <- mod_list$n_out
         mod_asserr <- map(mod_list$err, \(x) x$coeff)
         
         
@@ -988,7 +989,6 @@ PM_sim <- R6::R6Class(
         
         template_ncov <- getCov(template)$ncov # in PMutilities
         template_covnames <- getCov(template)$covnames
-        template_numeqt <- max(template$outeq, na.rm = T)
         
         # handle include/exclude
         template <- includeExclude(template, include, exclude)
@@ -1001,9 +1001,16 @@ PM_sim <- R6::R6Class(
           cli::cli_abort(c("x" = "No subjects to simulate."))
         }
         
-        # if (template_numeqt != mod_numeqt) {
-        #   cli::cli_abort(c("x" = "Number of output equations in model and data do not match."))
-        # }
+        # INPUT and OUTEQ labels are matched exactly, and each dose needs a
+        # route of its kind (DUR = 0 bolus, DUR > 0 infusion). Checked here so
+        # the message names the label rather than a backend index.
+        label_problems <- pm_data_label_problems(model, template)
+        if (length(label_problems) > 0) {
+          cli::cli_abort(c(
+            "x" = "The simulation template does not match the model:",
+            stats::setNames(label_problems, rep("*", length(label_problems)))
+          ), call = NULL)
+        }
         
         # if (!identical(sort(template_covnames), sort(mod_list$cov))) {
         #   cli::cli_abort(c("x" = "Covariate names in model and data do not match."))
@@ -1504,8 +1511,17 @@ PM_sim <- R6::R6Class(
           for (i in unique(template$standard_data$id)) {
             this_template <- template$standard_data |> filter(id == i)
             for (j in 1:nsim) {
-              this_sim <- self$obs |> filter(id == i, nsim == j)
-              this_template$out[this_template$evid == 0] <- this_sim$out
+              this_sim <- self$data$obs |> filter(id == i, nsim == j)
+              # match simulated values to template rows by time and output label
+              obs_rows <- this_template$evid == 0
+              # (repeated time/label pairs are paired by their order of occurrence)
+              key_template <- paste(this_template$time[obs_rows], pm_label_col(this_template$outeq[obs_rows]))
+              key_sim <- paste(this_sim$time, this_sim$outeq)
+              occurrence <- function(key) stats::ave(seq_along(key), key, FUN = seq_along)
+              this_template$out[obs_rows] <- this_sim$out[match(
+                paste(key_template, occurrence(key_template)),
+                paste(key_sim, occurrence(key_sim))
+              )]
               this_template$id <- paste(i, j, sep = "_")
               if (simWithCov) { # add back simulated covariate values
                 
@@ -1627,22 +1643,24 @@ PM_sim <- R6::R6Class(
         sim_res <- mod$sim(template, thetas)
         sim_res$.id <- template$standard_data$id[match(sim_res$id, template$standard_data$id)]
         sim_res <- sim_res |>
-        rename(comp = state_index, nsim = spp_index, amt = state) |>
+        rename(nsim = spp_index, amt = state) |>
         mutate(nsim = nsim + 1)
         
-        # The simulation engine reports 0-based output and compartment indices;
-        # normalize both to the 1-based convention used throughout Pmetrics.
+        # `outeq` and `comp` are labels (character), never slots. Compartments
+        # keep the order the model declares them in, which is the order each
+        # prediction reports its state slots.
+        comp_order <- unique(as.character(sim_res$comp))
         sim_res <- sim_res |>
-          mutate(
-            outeq = normalize_engine_index(outeq),
-            comp = normalize_engine_index(comp)
-          )
+          mutate(outeq = pm_label_col(outeq), comp = as.character(comp))
         
         sim_res <- sim_res |>
-        arrange(.id, comp, nsim, time, outeq) |>
+        arrange(.id, match(comp, comp_order), nsim, time,
+          match(outeq, pm_order_labels(outeq, model_output_labels(mod)))) |>
         select(-.id)
         
-        obs <- sim_res |> filter(comp == min(comp, na.rm = TRUE)) |> # obs are duplicated in every compartment
+        # Observations are repeated for every compartment; keep one copy.
+        first_comp <- comp_order[comp_order %in% sim_res$comp][1]
+        obs <- sim_res |> filter(comp == first_comp) |>
         select(id, nsim, time, out, outeq)
         
         amt <- sim_res |>
@@ -1711,6 +1729,15 @@ PM_sim <- R6::R6Class(
             class(simout$data) <- c("PM_sim_data", "list") # ensure class is correct
           }
           self$data <- simout$data
+        }
+        # Simulations saved by older Pmetrics stored `outeq` and `input` as
+        # numbers; they are labels (character) now.
+        if (inherits(self$data, "PM_simlist")) {
+          for (i in seq_along(self$data)) {
+            self$data[[i]] <- pm_upgrade_sim_data(self$data[[i]])
+          }
+        } else {
+          self$data <- pm_upgrade_sim_data(self$data)
         }
         return(self)
       }, # end populate
@@ -1822,7 +1849,9 @@ PM_sim <- R6::R6Class(
       
       makePredInt = function(template, predInt) {
         predTimes <- NA
-        numeqt <- max(template$outeq, na.rm = TRUE)
+        # output labels present in the template, one prediction row per label
+        out_labels <- pm_output_labels(template$outeq[template$evid == 0])
+        numeqt <- length(out_labels)
         if (is.list(predInt)) {
           # predInt is a list of (start,end,interval)
           if (any(sapply(predInt, length) != 3)) {
@@ -1855,7 +1884,7 @@ PM_sim <- R6::R6Class(
         
         # first, add temporary index to ensure id order remains the same
         dat2 <- template |>
-        mutate(.id = dplyr::dense_rank(id))
+        mutate(.id = dplyr::dense_rank(id), outeq = pm_label_col(outeq))
         
         # second, add predInt if necessary
         if (!is.na(predTimes[1])) {
@@ -1871,13 +1900,13 @@ PM_sim <- R6::R6Class(
             newPred[, 2] <- .x$id[1] # original id
             newPred[, 3] <- 0 # evid
             newPred[, 4] <- theseTimes # time
-            newPred[, 10] <- 1 # out
-            newPred[, 11] <- rep(1:numeqt, numPred / numeqt) # outeq
+            newPred$out <- 1
+            newPred$outeq <- rep(out_labels, numPred / numeqt)
             newPred
           }) |>
           bind_rows()
           new_dat <- bind_rows(dat2, dat3) |>
-          arrange(.id, time, outeq) |>
+          arrange(.id, time, match(outeq, pm_sort_labels(outeq))) |>
           select(-.id)
         } else { # predInt was not specified
           new_dat <- template # the original data without .id
@@ -1932,7 +1961,8 @@ PM_sim <- R6::R6Class(
   #' the same time.  This is useful
   #' for plotting PMsim objects made during [make_valid]. The default is 0, i.e. no binning.
   #' If an `obs` object is provided, it will be binned similarly.
-  #' @param outeq `r template("outeq")`
+  #' @param outeq `r template("outeq")` Default is `NULL`, which plots the first
+  #' output label in the simulation.
   #' @param line Controls the appearance of lines. It can be specified in several ways.
   #' * Default is `TRUE` which results in simulated profiles summarized
   #' as quantiles, with default values of 0.05, 0.25, 0.5, 0.75, and 0.95. The default
@@ -2024,7 +2054,7 @@ PM_sim <- R6::R6Class(
     mult = 1,
     ci = 0.95,
     binSize = 0,
-    outeq = 1,
+    outeq = NULL,
     line = TRUE,
     marker = FALSE,
     obs,
@@ -2230,6 +2260,9 @@ PM_sim <- R6::R6Class(
     if (missing(exclude)) exclude <- NA
     simout$obs <- simout$obs |> includeExclude(include, exclude)
     
+    # resolve the output label to plot; NULL selects the first output
+    outeq <- pm_resolve_labels(outeq, simout$obs$outeq, order = pm_model_outputs_of(simout))[1]
+    
     if (!missing(obs)) {
       if (!inherits(obs, c("PM_result", "PM_op"))) {
         cli::cli_abort(c("x" = "Supply a {.cls PM_result} or {.cls PM_op} object for the {.code obs} argument."))
@@ -2253,19 +2286,19 @@ PM_sim <- R6::R6Class(
     # change <=0 to NA if log plot
     if (log) {
       if (all(is.na(obs$obs))) {
-        if (any(simout$obs <= 0, na.rm = TRUE)) {
+        if (any(simout$obs$out <= 0, na.rm = TRUE)) {
           if (!quiet) {
             cat("Values <= 0 omitted from log plot.\n")
           }
-          simout$obs[simout$obs <= 0] <- NA
+          simout$obs$out[simout$obs$out <= 0] <- NA
         }
       } else {
-        if (any(obs$obs <= 0, na.rm = TRUE) | any(simout$obs <= 0, na.rm = TRUE)) {
+        if (any(obs$obs <= 0, na.rm = TRUE) | any(simout$obs$out <= 0, na.rm = TRUE)) {
           if (!quiet) {
             cat("Values <= 0 omitted from log plot.\n")
           }
           obs$obs[obs$obs <= 0] <- NA
-          simout$obs[simout$obs <= 0] <- NA
+          simout$obs$out[simout$obs$out <= 0] <- NA
         }
       }
     }
@@ -2293,7 +2326,6 @@ PM_sim <- R6::R6Class(
       }
     }
     
-    nout <- max(sim_out$outeq)
     nsim <- nrow(simout$parValues)
     
     
@@ -2536,18 +2568,19 @@ summary.PM_sim <- function(
   }
   
   
-  # loop through all the statistics
+  # loop through all the statistics; only numeric columns are summarized, so the
+  # character output label (outeq) is never treated as a number
   summ <- purrr::map(
     statistics,
     \(x) {
       if (!is.na(suppressWarnings(as.numeric(x)))) {
         dplyr::summarize(dat,
-          dplyr::across(-nsim, \(y) quantile(y, probs = as.numeric(x) / 100)),
+          dplyr::across(c(where(is.numeric), -nsim), \(y) quantile(y, probs = as.numeric(x) / 100)),
           .by = all_of(!!group)
         )
       } else {
         dplyr::summarize(dat,
-          dplyr::across(-nsim, \(y) suppressWarnings(do.call(x, args = list(y, na.rm = TRUE)))),
+          dplyr::across(c(where(is.numeric), -nsim), \(y) suppressWarnings(do.call(x, args = list(y, na.rm = TRUE)))),
           .by = all_of(!!group)
         )
       }
@@ -2712,4 +2745,69 @@ generate_multimodal_samples <- function(num_samples, weights, means, cov_matrix,
     total_cov = total_cov,
     total_nsim = total_nsim
   ))
+}
+
+# Convert the label columns of one simulation's data (`obs`, `amt`, ...) to
+# character, keeping the list's class.
+pm_upgrade_sim_data <- function(sim_data) {
+  if (!is.list(sim_data) || is.data.frame(sim_data)) {
+    return(sim_data)
+  }
+  cls <- class(sim_data)
+  if (inherits(sim_data$model, "PM_model")) {
+    # Rebuild so the stored model uses current methods and labels.
+    upgraded <- tryCatch(
+      PM_model$new(sim_data$model, compile = FALSE, quiet = TRUE),
+      error = function(e) NULL
+    )
+    if (!is.null(upgraded) && !is.null(upgraded$model_list)) {
+      sim_data$model <- upgraded
+    }
+  }
+  if (inherits(sim_data$template, "PM_data")) {
+    sim_data$template <- PM_upgrade(sim_data$template, warn = FALSE)
+  }
+  # Older simulations stored each output and compartment as its 1-based
+  # position. For a model defined in R the number is already the label
+  # (`y[2]` is output "2", `x[2]` compartment "2"), so it is only converted to
+  # text. A DSL model names them (`cp`, `central`), so the position is mapped
+  # back to the name, in the order the model declares them.
+  model <- sim_data$model
+  from_dsl <- inherits(model, "PM_model") && isTRUE(model$model_list$from_dsl)
+  map_positions <- function(pos, labels) {
+    in_range <- !is.na(pos) & pos >= 1 & pos <= length(labels) & pos == round(pos)
+    if (length(labels) == 0 || !all(in_range | is.na(pos))) {
+      return(NULL)
+    }
+    out <- rep(NA_character_, length(pos))
+    out[in_range] <- labels[pos[in_range]]
+    out
+  }
+  if (from_dsl && is.data.frame(sim_data$obs) && is.numeric(sim_data$obs$outeq)) {
+    mapped <- map_positions(sim_data$obs$outeq, model_output_labels(model))
+    if (!is.null(mapped)) sim_data$obs$outeq <- mapped
+  }
+  if (from_dsl && is.data.frame(sim_data$amt) && is.numeric(sim_data$amt$comp)) {
+    # One label per state slot, so array states (`transit[0]`, ...) count
+    # every element.
+    slots <- tryCatch(
+      model_metadata(model$dsl, model$model_list$solver)$state_slots,
+      error = function(e) NULL
+    )
+    if (is.null(slots)) slots <- as.character(model$model_list$states)
+    mapped <- map_positions(sim_data$amt$comp, slots)
+    if (!is.null(mapped)) sim_data$amt$comp <- mapped
+  }
+  # Compartments of an R model: the stored number is the label.
+  if (is.data.frame(sim_data$amt) && "comp" %in% names(sim_data$amt) &&
+    !is.character(sim_data$amt$comp)) {
+    sim_data$amt$comp <- pm_label_col(sim_data$amt$comp)
+  }
+  for (nm in names(sim_data)) {
+    if (is.data.frame(sim_data[[nm]])) {
+      sim_data[[nm]] <- PM_upgrade(sim_data[[nm]], warn = FALSE)
+    }
+  }
+  class(sim_data) <- cls
+  sim_data
 }

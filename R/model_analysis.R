@@ -25,6 +25,7 @@ get_max_index <- function(fn_or_expr, targets) {
     if (is.call(expr) && identical(expr[[1]], as.name("["))) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
+        pm_check_single_index(expr)
         idx <- expr[[3]]
         if (is.numeric(idx) && length(idx) == 1) {
           return(as.integer(idx))
@@ -92,7 +93,14 @@ has_nonliteral_index <- function(fn_or_expr, targets) {
     if (is.call(expr) && identical(expr[[1]], as.name("["))) {
       target_name <- tolower(as.character(expr[[2]]))
       if (target_name %in% targets) {
+        pm_check_single_index(expr)
         idx <- expr[[3]]
+        # Inputs, outputs and compartments are indexed by label, which may
+        # also be a bare name (`y[cp]`, `x[gut]`) or a string (`y["cp"]`).
+        if (target_name %in% c(pm_label_targets(), "x", "dx") &&
+          (is.symbol(idx) || (is.character(idx) && length(idx) == 1))) {
+          return(FALSE)
+        }
         return(!(is.numeric(idx) && length(idx) == 1))
       }
     }
@@ -134,6 +142,28 @@ get_assignments <- function(fn, assign) {
   count_assignments(body_expr)
 }
 
+# Names the pharmsol DSL (0.31) reserves: its keywords and every built-in
+# function. A parameter, covariate or variable with one of these names is
+# rejected by the Rust compiler, so we catch it in R with a clearer message.
+pm_dsl_reserved_names <- function() {
+  c(
+    # keywords
+    "bioavailability", "carry_forward", "ddt", "lag", "linear", "locf",
+    "noise", "rate", "time",
+    # math functions
+    "abs", "ceil", "cos", "effect50", "exp", "floor", "ifelse", "ln", "log",
+    "log10", "log2", "logit", "max", "min", "pow", "round", "sigmoid", "sin",
+    "sqrt", "tan", "tanh",
+    # utility functions
+    "estimate_effect_2", "estimate_effect_3",
+    # words the DSL lexer reads as keywords
+    "model", "kind", "ode", "analytical", "sde", "parameters", "constants",
+    "covariates", "states", "routes", "derive", "dynamics", "outputs", "init",
+    "drift", "diffusion", "particles", "if", "else", "for", "in", "let",
+    "true", "false"
+  )
+}
+
 # Detect use of reserved engine names (e.g. `x`, `dx`, `b`, `rateiv`) as
 # user-defined variables in model blocks.
 reserved_name_conflicts <- function(blocks) {
@@ -147,7 +177,8 @@ reserved_name_conflicts <- function(blocks) {
     "r",
     "rateiv",
     "cov",
-    "y"
+    "y",
+    pm_dsl_reserved_names()
   )
 
   conflicts <- purrr::map(blocks, \(b) {

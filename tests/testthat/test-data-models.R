@@ -4,7 +4,7 @@ test_that("Data object creation", {
   expect_equal(summary$nsub, 20)
   expect_equal(summary$ndrug, 1)
   expect_equal(summary$numeqt, 1)
-  expect_equal(summary$nobsXouteq[[1]], 139)
+  expect_equal(summary$nobsXouteq[["1"]], 139)
   expect_equal(summary$covnames, c("wt", "africa", "age", "gender", "height"))
 })
 

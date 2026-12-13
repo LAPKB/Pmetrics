@@ -8,7 +8,9 @@
 #' This function will determine if the working copy files are old and convert them.
 #' New, multi-drug working copy files will be ignored. IDs will be suffixed with
 #' .1 to .9 for <10 subjects, .01 to .99 for <100 subjects and .001 to .999 for <1000 subjects,
-#' as needed to ensure unique ID numbers.
+#' as needed to ensure unique ID numbers. All doses are given INPUT label "1", and
+#' outputs are given OUTEQ labels "1", "2", ... in the order of the output columns
+#' in the working copy file, so the model must declare outputs with those labels.
 #'
 #' @param prefix The alphabetic prefix of the working copy files to be converted,
 #'  as a character vector.
@@ -163,6 +165,10 @@ PMwrk2csv <- function(prefix, ext = NULL, nsub) {
       } else {
         names(temp) <- c("id", "evid", "time", "dur", "dose", "addl", "ii", "input", "out", "outeq", "c0", "c1", "c2", "c3")
       }
+      # INPUT and OUTEQ are labels: doses go to input "1", and outputs are
+      # labelled "1".."n" in .wrk column order
+      temp$input <- pm_label_col(temp$input)
+      temp$outeq <- pm_label_col(temp$outeq)
       temp <- temp[order(temp$time), ]
       temp$age <- age
       temp$male <- male

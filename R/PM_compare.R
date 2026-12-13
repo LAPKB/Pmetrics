@@ -20,7 +20,9 @@
 #' @param ... [PM_result] objects to compare.  See details.
 #' @param icen Can be either "median" for the predictions based on medians of
 #' `pred.type` parameter value distributions, or "mean".  Default is "median".
-#' @param outeq Number of the output equation to compare; default is 1.
+#' @param outeq Label of the output equation to compare (e.g. `1` or `"cp"`),
+#' matched exactly by name. Default (`NULL`) is the first output label present
+#' in all compared results.
 #' @param plot Boolean indicating whether to generate and open the comparison report; default is FALSE
 #' @return A highlighted table comparing the selected models with the following columns. In each metric column,
 #' the best value is highlighted in red. In the final best column, the red highlighting applies to the model
@@ -52,7 +54,7 @@
 #' @seealso [PM_load]
 #' @export
 
-PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
+PM_compare <- function(..., icen = "median", outeq = NULL, plot = FALSE) {
   # parse dots
   mc <- match.call(expand.dots = FALSE)
 
@@ -100,6 +102,23 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
   op <- purrr::map(allObj, function(x) {
     x$op$data
   })
+
+  # output to compare, by label
+  common_outeq <- Reduce(intersect, purrr::map(op, \(x) pm_sort_labels(x$outeq)))
+  if (is.null(outeq)) {
+    if (length(common_outeq) == 0) {
+      cli::cli_abort(c("x" = "The results to compare have no output label in common."))
+    }
+    outeq <- common_outeq[1]
+  } else {
+    outeq <- pm_label_col(outeq)[1]
+    if (!outeq %in% common_outeq) {
+      cli::cli_abort(c(
+        "x" = "Output {.val {outeq}} is not present in all results to compare.",
+        "i" = "Output label{?s} in common: {.val {common_outeq}}."
+      ))
+    }
+  }
 
 
   # get summaries of op for outeq
@@ -301,17 +320,24 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
     names(like)[1] <- "-2*LL"
 
     gamlam <- purrr::imap(allObj, \(x, y) {
-      x$cycle$data$gamlam |>
+      gl <- x$cycle$data$gamlam
+      if (!is.data.frame(gl)) {
+        return(NULL)
+      }
+      gl |>
         filter(cycle == max(cycle)) |>
-        mutate(Run = y)
+        mutate(outeq = pm_label_col(outeq), Run = y)
     }) |> bind_rows()
 
+    if (nrow(gamlam) == 0) {
+      gamlam <- tibble::tibble(cycle = numeric(), value = numeric(), outeq = character(), type = character(), Run = integer())
+    }
     not_same <- gamlam |>
       group_by(outeq) |>
       summarize(same_val = dplyr::n_distinct(round(value, getPMoptions("digits"))) == 1, same_type = dplyr::n_distinct(type) == 1) |>
       filter(dplyr::if_any(dplyr::everything(), ~ .x == FALSE))
 
-    if (length(not_same$outeq) > 0) {
+    if (nrow(not_same) > 0) {
       ft1 <- gamlam |>
         select(Run, dplyr::everything()) |>
         purrr::set_names(c("Run", "Cycle", "Value", "Outeq", "Type")) |>

@@ -12,7 +12,7 @@ make_AUC(
   start = 0,
   end = Inf,
   icen = "median",
-  outeq = 1,
+  outeq = NULL,
   occasion = 1,
   method = "linear",
   addZero = FALSE,
@@ -44,7 +44,10 @@ AUC calculated for the available data, not to exceed the specified interval.}
 \item{icen}{Can be either "median" for the predictions based on medians of\code{pred.type}  parameter value distributions, or "mean".  Default is "median".
 Only relevant for PMpost or PMpop objects.}
 
-\item{outeq}{Which output equation to plot. Default is 1.}
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Default is \code{NULL}, which uses the first
+output label in the data. Data without an \code{outeq} column are treated as a
+single output with the requested label.}
 
 \item{occasion}{Which observation occasion to use. Occasions are numbered within each subject and increment at dose reset events (\code{EVID = 4}).}
 

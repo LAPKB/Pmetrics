@@ -16,16 +16,16 @@
 #
 # Naming conventions used by the emitter:
 #   * States   `x[i]`            -> `x{i}`          (declared in `states = ...`)
-#   * Outputs  `Y[i]` / `y[i]`   -> `outeq_{i}`     (declared in `outputs = ...`)
-#   * ODE inputs `b[j]`/`bolus[j]` -> `bolus(input_{j})`       (RHS term)
-#                `rateiv[j]`/`r[j]`-> `infusion(input_{j})`    (RHS term)
+#   * Outputs  `Y[k]` / `y[k]`   -> `out(k)`        (declared in `outputs = ...`)
+#   * ODE inputs `b[j]`/`bolus[j]` -> `bolus(j)`       (RHS term)
+#                `rateiv[j]`/`r[j]`-> `infusion(j)`    (RHS term)
 #   * Params / covariates keep their (lower-cased) names.
 #
-# pharmsol identifies routes and outputs by label and rejects bare numeric
-# labels, so a numeric Pmetrics identifier `n` becomes `input_n` / `outeq_n`
-# (see `pm_input_label()` / `pm_output_label()`). Identifiers are never
-# renumbered: the data's `INPUT`/`OUTEQ` values are canonicalised to the same
-# labels before the backend reads them.
+# pharmsol identifies routes and outputs by label, matched by exact name. The
+# label is the index as written: `y[1]` declares output `1` and `y[cp]` declares
+# output `cp`, matching data `OUTEQ = 1` and `OUTEQ = cp` (see
+# `pm_index_label()`). The data's `INPUT`/`OUTEQ` values reach the backend
+# unchanged.
 #
 # ODE inputs and scales remain on the derivative RHS. The DSL infers their routes
 # and lowers them into the existing simulator machinery. Analytical models keep
@@ -341,6 +341,94 @@ dsl_round_helpers <- function(ctx, code, digits) {
   dsl_hoist_code(ctx, sprintf("(%s / 10.0^%d.0)", rounded, digits))
 }
 
+# Put named arguments in R's order and drop the names, so `ifelse(c, no = a,
+# yes = b)` and `log(base = 2, x = 8)` mean what they mean in R. Calls whose
+# arguments the translator reads by position would otherwise be silently
+# reordered.
+dsl_match_args <- function(expr, op) {
+  nms <- names(expr)
+  if (is.null(nms) || all(!nzchar(nms[-1]))) {
+    return(expr)
+  }
+  args <- as.list(expr[-1])
+  arg_names <- nms[-1]
+  formals <- dsl_formals(op)
+  if (is.null(formals)) {
+    # na.rm has no effect on the finite scalars a model computes.
+    if (op %in% c("max", "min", "pmax", "pmin")) {
+      keep <- is.na(pmatch(arg_names, "na.rm")) | !nzchar(arg_names)
+      args <- args[keep]
+      arg_names <- arg_names[keep]
+    }
+    if (any(nzchar(arg_names))) {
+      dsl_unsupported(
+        expr, sprintf("Named arguments cannot be used with %s():", op),
+        "Pass the arguments by position."
+      )
+    }
+    return(as.call(c(expr[[1]], unname(args))))
+  }
+  named <- nzchar(arg_names)
+  # Exact names first, then unique partial names, as R matches them.
+  idx <- rep(NA_integer_, length(arg_names))
+  idx[named] <- match(arg_names[named], formals)
+  partial <- named & is.na(idx)
+  idx[partial] <- pmatch(arg_names[partial], formals[!formals %in% arg_names[named]])
+  idx[partial] <- match(formals[!formals %in% arg_names[named]][idx[partial]], formals)
+  if (any(named & is.na(idx)) || anyDuplicated(idx[named]) > 0L) {
+    dsl_unsupported(
+      expr, sprintf("These arguments do not match %s(%s):", op, paste(formals, collapse = ", ")),
+      sprintf("Use the argument names %s, or pass the arguments by position.", paste(formals, collapse = ", "))
+    )
+  }
+  slots <- vector("list", length(formals))
+  filled <- rep(FALSE, length(formals))
+  for (i in which(named)) {
+    slots[idx[i]] <- list(args[[i]])
+    filled[idx[i]] <- TRUE
+  }
+  for (i in which(!named)) {
+    j <- which(!filled)[1]
+    if (is.na(j)) {
+      dsl_unsupported(expr, sprintf("Too many arguments for %s():", op))
+    }
+    slots[j] <- list(args[[i]])
+    filled[j] <- TRUE
+  }
+  # Arguments can only be left out at the end; R's defaults apply there.
+  last <- max(c(0L, which(filled)))
+  if (last > 0L && !all(filled[seq_len(last)])) {
+    dsl_unsupported(
+      expr, sprintf("A required argument of %s() is missing:", op),
+      sprintf("Write %s(%s).", op, paste(formals, collapse = ", "))
+    )
+  }
+  as.call(c(expr[[1]], slots[seq_len(last)]))
+}
+
+# The argument names of a function the translator supports, in R's order, or
+# NULL for functions whose arguments cannot be named (variadic max/min).
+dsl_formals <- function(op) {
+  one_arg <- c(
+    "abs", "exp", "sqrt", "ln", "log10", "log2", "sin", "cos", "tan",
+    "floor", "ceiling", "trunc", "sign"
+  )
+  if (op %in% one_arg) {
+    return("x")
+  }
+  if (op %in% names(dsl_effect_signature())) {
+    sig <- dsl_effect_signature()[[op]]
+    inner <- sub("^[^(]*\\((.*)\\)$", "\\1", sig)
+    return(trimws(strsplit(inner, ",")[[1]]))
+  }
+  switch(op,
+    "ifelse" = c("test", "yes", "no"),
+    "log" = c("x", "base"),
+    "round" = c("x", "digits"),
+    NULL
+  )
+}
+
 # Convert a pure R expression (no assignments or blocks) to a DSL expression.
 expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
   # Numeric literals: emit integers with a trailing `.0` so the DSL treats them
@@ -387,42 +475,52 @@ expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
     )
   }
 
+  # `{ a }` is `a` in R; a braced value often appears in `if (c) { a } else { b }`.
+  if (op == "{") {
+    if (length(expr) == 2L) {
+      return(expr_to_dsl(expr[[2]], ctx, allow_if = allow_if))
+    }
+    dsl_unsupported(
+      expr, "A braced block used as a value must contain exactly one expression:",
+      "Write if (cond) a else b, or assign the value in a statement of its own."
+    )
+  }
+  if (op != "[") {
+    expr <- dsl_match_args(expr, op)
+  }
+
   # Indexing: x[i] -> x{i}. Only literal, positive integer indices are allowed.
   if (op == "[") {
     var <- tolower(as.character(expr[[2]]))
-    idx_raw <- expr[[3]]
-    if (!(is.numeric(idx_raw) && length(idx_raw) == 1)) {
-      cli::cli_abort(c(
-        "x" = "Dynamic (non-literal) indices are not supported in the DSL backend.",
-        "i" = "Use literal indices such as {.code x[1]}."
-      ))
-    }
-    idx <- as.integer(idx_raw)
+    pm_check_single_index(expr)
     # Indexing anything else used to be rewritten into a different identifier
     # (`p1[1]` became `p11`), which then failed as an unknown name.
     if (!var %in% c("x", "b", "bolus", "rateiv", "r")) {
       cli::cli_abort(
         c(
-          "x" = "{.code {var}[{idx}]} cannot be used as a value here.",
+          "x" = "{.code {dsl_expr_label(expr)}} cannot be used as a value here.",
           "i" = "Inside an expression, only {.code x[i]} (a state) and {.code b[i]}/{.code bolus[i]}, {.code r[i]}/{.code rateiv[i]} (dose inputs) can be indexed.",
           "i" = "Assign to {.code lag[i]}, {.code fa[i]}, {.code dx[i]} or {.code y[i]} with a statement of its own."
         ),
         call = NULL
       )
     }
-    if (var %in% c("b", "bolus")) {
+    idx <- pm_index_label(expr[[3]])
+    if (is.null(idx)) {
       cli::cli_abort(c(
-        "x" = "Bolus inputs may only be standalone additive terms or one exact product with a scale.",
-        "i" = "Use {.code B[1]}, {.code B[1] * scale}, or {.code scale * B[1]}."
-      ))
+        "x" = "Dynamic (non-literal) indices are not supported: {.code {dsl_expr_label(expr)}}.",
+        "i" = "Use literal indices such as {.code x[1]} or {.code x[gut]}."
+      ), call = NULL)
     }
-    if (var %in% c("rateiv", "r")) {
+    if (var %in% c("b", "bolus", "rateiv", "r")) {
+      term <- dsl_expr_label(expr)
       cli::cli_abort(c(
-        "x" = "Infusion inputs may only be standalone additive terms or one exact product with a scale.",
-        "i" = "Use {.code R[1]}, {.code R[1] * scale}, or {.code scale * R[1]}."
-      ))
+        "x" = "The dose input {.code {term}} is used in a way the model language cannot express.",
+        "i" = "A dose input can only appear in a {.code dx[...]} equation, added as a term of its own, optionally multiplied or divided by a scale.",
+        "i" = "For example {.code dx[1] <- ... + {term}}, {.code dx[1] <- ... + {term} * f}, or {.code dx[1] <- ... + {term} / 2}."
+      ), call = NULL)
     }
-    return(sprintf("%s%d", var, idx))
+    return(pm_state_ident(idx))
   }
 
   # R conditionals are expressions, but the DSL can only place one as a whole
@@ -591,12 +689,15 @@ dsl_body_stmts <- function(fun) {
     stmts <- list(b)
     refs <- if (length(refs) >= 1L) refs[1] else NULL
   }
-  lapply(seq_along(stmts), function(i) {
-    list(
-      expr = stmts[[i]],
-      where = if (is.null(refs)) "" else dsl_source_where(refs[[i]], srcfile)
-    )
-  })
+  out <- list()
+  for (i in seq_along(stmts)) {
+    where <- if (is.null(refs)) "" else dsl_source_where(refs[[i]], srcfile)
+    # Extra braces group nothing in R, so `{ { a; b } }` is `{ a; b }`.
+    for (s in dsl_flatten_braces(list(stmts[[i]]))) {
+      out[[length(out) + 1L]] <- list(expr = s, where = where)
+    }
+  }
+  out
 }
 
 # Is `expr` an assignment (`<-` or `=`)?
@@ -607,6 +708,9 @@ dsl_is_assign <- function(expr) {
 # Flatten an expression into signed additive terms, i.e. a list of
 # `list(sign = +/-1, expr = <expr>)`.
 dsl_flatten_add <- function(expr, sign = 1) {
+  while (identical(dsl_call_head(expr), "(")) {
+    expr <- expr[[2]]
+  }
   if (is.call(expr) && identical(expr[[1]], as.name("+"))) {
     if (length(expr) == 3) {
       return(c(dsl_flatten_add(expr[[2]], sign), dsl_flatten_add(expr[[3]], sign)))
@@ -625,12 +729,18 @@ dsl_flatten_add <- function(expr, sign = 1) {
 # If `expr` is a route reference (`b[j]`, `bolus[j]`, `rateiv[j]`, `r[j]`),
 # return `list(kind = "bolus"|"infusion", input = j)`, else NULL.
 dsl_route_of <- function(expr) {
+  # Parentheses around a dose term change nothing: `(b[1])` is `b[1]`.
+  while (identical(dsl_call_head(expr), "(")) {
+    expr <- expr[[2]]
+  }
   if (identical(dsl_call_head(expr), "[")) {
     v <- tolower(as.character(expr[[2]]))
-    idx <- expr[[3]]
-    if (v %in% c("b", "bolus", "rateiv", "r") && is.numeric(idx) && length(idx) == 1) {
-      kind <- if (v %in% c("b", "bolus")) "bolus" else "infusion"
-      return(list(kind = kind, input = as.integer(idx)))
+    if (v %in% c("b", "bolus", "rateiv", "r")) {
+      label <- pm_index_label(expr[[3]])
+      if (!is.null(label)) {
+        kind <- if (v %in% c("b", "bolus")) "bolus" else "infusion"
+        return(list(kind = kind, input = label))
+      }
     }
   }
   NULL
@@ -638,18 +748,46 @@ dsl_route_of <- function(expr) {
 
 # Recognize one exact linear route product, with the route on either side.
 dsl_scaled_route_of <- function(expr) {
-  if (!is.call(expr) || !identical(expr[[1]], as.name("*")) || length(expr) != 3) {
+  # A dose times or divided by scales: `f * b[1] / v`, `(b[1] * 2) / v`. The
+  # dose must appear exactly once, in a numerator; the scales multiply.
+  split_route <- function(e) {
+    while (identical(dsl_call_head(e), "(")) {
+      e <- e[[2]]
+    }
+    route <- dsl_route_of(e)
+    if (!is.null(route)) {
+      return(list(route = route, scale = NULL))
+    }
+    if (!is.call(e) || length(e) != 3) {
+      return(NULL)
+    }
+    op <- dsl_call_head(e)
+    combine <- function(scale, factor) {
+      if (is.null(scale)) factor else if (is.null(factor)) scale else call("*", scale, factor)
+    }
+    if (identical(op, "*")) {
+      left <- split_route(e[[2]])
+      right <- split_route(e[[3]])
+      if (!is.null(left) && is.null(right) && !dsl_expr_has_route(e[[3]])) {
+        return(list(route = left$route, scale = combine(left$scale, e[[3]])))
+      }
+      if (!is.null(right) && is.null(left) && !dsl_expr_has_route(e[[2]])) {
+        return(list(route = right$route, scale = combine(e[[2]], right$scale)))
+      }
+    } else if (identical(op, "/")) {
+      left <- split_route(e[[2]])
+      if (!is.null(left) && !dsl_expr_has_route(e[[3]])) {
+        return(list(route = left$route, scale = combine(left$scale, call("/", 1, call("(", e[[3]])))))
+      }
+    }
+    NULL
+  }
+  found <- split_route(expr)
+  if (is.null(found) || is.null(found$scale)) {
     return(NULL)
   }
-
-  left <- dsl_route_of(expr[[2]])
-  right <- dsl_route_of(expr[[3]])
-  if (is.null(left) == is.null(right)) {
-    return(NULL)
-  }
-
-  route <- if (!is.null(left)) left else right
-  route$scale <- if (!is.null(left)) expr[[3]] else expr[[2]]
+  route <- found$route
+  route$scale <- found$scale
   if (route$kind == "bolus") {
     uses_state_or_input <- function(value) {
       if (!is.call(value)) return(FALSE)
@@ -666,26 +804,27 @@ dsl_scaled_route_of <- function(expr) {
   route
 }
 
-# Return the sorted, unique data input indices referenced by bolus (`b[]` /
-# `bolus[]`) or infusion (`rateiv[]` / `r[]`) terms in a model equation function.
-# Used to validate that the model represents every dose input present in the data.
+# Return the unique input labels referenced by bolus (`b[]` / `bolus[]`) or
+# infusion (`rateiv[]` / `r[]`) terms in a model equation function, in the order
+# they first appear. Used to validate that the model represents every dose input
+# present in the data.
 eqn_route_inputs <- function(fun, kind = c("bolus", "infusion")) {
   kind <- match.arg(kind)
+  if (is.null(fun)) {
+    return(character(0))
+  }
   targets <- if (kind == "bolus") c("b", "bolus") else c("rateiv", "r")
-  found <- integer(0)
+  found <- character(0)
   walk <- function(expr) {
     if (is.call(expr)) {
-      if (identical(expr[[1]], as.name("[")) &&
-        tolower(as.character(expr[[2]])) %in% targets &&
-        is.numeric(expr[[3]]) && length(expr[[3]]) == 1) {
-        found <<- c(found, as.integer(expr[[3]]))
-      }
+      label <- pm_expr_label(expr, targets)
+      if (!is.null(label)) found <<- c(found, label)
       lapply(as.list(expr), walk)
     }
     invisible(NULL)
   }
   walk(if (is.function(fun)) body(fun) else fun)
-  sort(unique(found))
+  unique(found)
 }
 
 # Every identifier a block assigns or reads as a plain variable, so generated
@@ -749,19 +888,20 @@ dsl_extract_routes <- function(rhs, comp, ctx, fa_values = NULL) {
     }
     if (!is.null(route)) {
       if (t$sign < 0) {
+        term <- sprintf("%s[%s]", if (route$kind == "bolus") "b" else "rateiv", route$input)
         cli::cli_abort(c(
-          "x" = "Bolus/infusion inputs must be added (not subtracted) in derivative equations.",
-          "i" = "Write {.code dx[{comp}] = ... + rateiv[{route$input}]}."
-        ))
+          "x" = "Dose inputs must be added, not subtracted, in derivative equations.",
+          "i" = "Write {.code dx[{comp}] <- ... + {term}}."
+        ), call = NULL)
       }
       route$comp <- comp
       routes[[length(routes) + 1]] <- route
-      input <- sprintf("%s(%s)", route$kind, pm_input_label(route$input))
+      input <- sprintf("%s(%s)", route$kind, route$input)
       # The fa block scales the bolus dose. Applying it while the term is
       # rendered keeps generated text produced in a single pass; patching it
       # into the finished text afterwards depended on the term appearing once.
       if (route$kind == "bolus" && !is.null(fa_values)) {
-        factor <- fa_values[[as.character(route$input)]]
+        factor <- fa_values[[route$input]]
         if (!is.null(factor)) {
           input <- sprintf("%s * (%s)", input, factor)
         }
@@ -777,9 +917,51 @@ dsl_extract_routes <- function(rhs, comp, ctx, fa_values = NULL) {
   list(routes = routes, expr = dsl_join_terms(kept, ctx))
 }
 
+# Scalar values are emitted before every equation of a block, so an equation
+# sees the last value a scalar gets anywhere in the block. That matches R only
+# when no scalar is given a new value after an equation that may read it:
+# `k <- 1; dx[1] <- k; k <- 2` would make dx[1] use 2. Such a model is
+# rejected instead of being translated with a different meaning.
+dsl_check_statement_order <- function(stmts, block_label, prior = character(0)) {
+  scalar_names <- function(e) {
+    found <- character(0)
+    walk <- function(x) {
+      if (is.call(x)) {
+        if (dsl_is_assign(x) && is.symbol(x[[2]])) {
+          found <<- c(found, tolower(as.character(x[[2]])))
+        }
+        lapply(as.list(x)[-1], walk)
+      }
+      invisible(NULL)
+    }
+    walk(e)
+    unique(found)
+  }
+  assigned <- tolower(prior)
+  first_equation <- NULL
+  for (stmt in stmts) {
+    e <- stmt$expr
+    if (dsl_is_assign(e) && identical(dsl_call_head(e[[2]]), "[")) {
+      if (is.null(first_equation)) first_equation <- e
+      next
+    }
+    names <- scalar_names(e)
+    again <- intersect(names, assigned)
+    if (!is.null(first_equation) && length(again) > 0) {
+      cli::cli_abort(c(
+        "x" = "In the {block_label}, {.code {again[1]}} gets a new value after the equation {.code {dsl_expr_label(first_equation)}}.",
+        "i" = "Equations would see the new value, unlike in R. Give the new value a different name, or set it before the first equation."
+      ), call = NULL)
+    }
+    assigned <- union(assigned, names)
+  }
+  invisible(NULL)
+}
+
 # Emit the ODE equation block: returns routes, derived assignments, and dx lines.
-dsl_eqn_block <- function(fun, ctx, fa_values = NULL) {
+dsl_eqn_block <- function(fun, ctx, fa_values = NULL, prior = character(0)) {
   exprs <- dsl_body_stmts(fun)
+  dsl_check_statement_order(exprs, "equation block", prior)
   routes <- list()
   derived <- dsl_lines()
   dx_lines <- dsl_lines()
@@ -793,8 +975,8 @@ dsl_eqn_block <- function(fun, ctx, fa_values = NULL) {
     }
     if (!dsl_is_assign(e)) {
       dsl_unsupported(
-        e, "Only assignments are supported here:",
-        "Loops are not part of the model language; write the assignment for each case instead."
+        e, "Only assignments and if/else are supported in the equation block:",
+        "Write one assignment per line, for example dx[1] <- ka * x[gut] - ke * x[1]."
       )
     }
     label <- dsl_statement_label("equation block", e, where)
@@ -802,14 +984,14 @@ dsl_eqn_block <- function(fun, ctx, fa_values = NULL) {
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
-      if (tgt != "dx") {
-        dsl_unsupported(e, sprintf("Unexpected assignment to %s[%s] in the equation block:", tgt, idx))
+      idx <- pm_index_label(lhs[[3]])
+      if (tgt != "dx" || is.null(idx)) {
+        dsl_unsupported(e, sprintf("Unexpected assignment to %s in the equation block:", deparse1(lhs)))
       }
       res <- dsl_extract_routes(rhs, idx, ctx, fa_values)
       routes <- c(routes, res$routes)
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
-      dx_lines <- dsl_c(dx_lines, dsl_lines(sprintf("dx(x%d) = %s", idx, res$expr), label))
+      dx_lines <- dsl_c(dx_lines, dsl_lines(sprintf("dx(%s) = %s", pm_state_ident(idx), res$expr), label))
     } else {
       # Scalar (secondary/derived) assignment.
       name <- tolower(as.character(lhs))
@@ -826,8 +1008,9 @@ dsl_eqn_block <- function(fun, ctx, fa_values = NULL) {
 }
 
 # Emit the output block: returns derived assignments and out() lines.
-dsl_out_block <- function(fun, ctx) {
+dsl_out_block <- function(fun, ctx, prior = character(0)) {
   exprs <- dsl_body_stmts(fun)
+  dsl_check_statement_order(exprs, "output block", prior)
   derived <- dsl_lines()
   out_lines <- dsl_lines()
 
@@ -839,24 +1022,33 @@ dsl_out_block <- function(fun, ctx) {
       next
     }
     if (!dsl_is_assign(e)) {
-      dsl_unsupported(e, "Only assignments are supported in the output block:")
+      dsl_unsupported(
+        e, "Only assignments and if/else are supported in the output block:",
+        "Write one assignment per line, for example y[1] <- x[1] / v."
+      )
     }
     label <- dsl_statement_label("output block", e, where)
     lhs <- e[[2]]
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
       if (tgt != "y") {
-        dsl_unsupported(e, sprintf("Unexpected assignment to %s[%s] in the output block:", tgt, idx))
+        dsl_unsupported(e, sprintf("Unexpected assignment to %s[...] in the output block:", tgt))
       }
-      # Pmetrics data uses numeric OUTEQ identifiers, so output `y[i]` maps to
-      # the canonical pharmsol output label for `i`.
+      # The index of `y[...]` is the output label, matched by name against the
+      # data's OUTEQ values.
+      out_label <- pm_index_label(lhs[[3]])
+      if (is.null(out_label)) {
+        dsl_unsupported(
+          e, "An output must be indexed by a literal label:",
+          "Write y[1] or y[cp]."
+        )
+      }
       code <- expr_to_dsl(rhs, ctx, allow_if = TRUE)
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
       out_lines <- dsl_c(
         out_lines,
-        dsl_lines(sprintf("out(%s) = %s", pm_output_label(idx), code), label)
+        dsl_lines(sprintf("out(%s) = %s", out_label, code), label)
       )
     } else {
       name <- tolower(as.character(lhs))
@@ -889,22 +1081,31 @@ dsl_if_statement <- function(expr, ctx, block_label) {
   }
   label <- dsl_statement_label(block_label, expr)
   condition <- expr_to_dsl(args[[1]], ctx, allow_if = FALSE)
+  # Helpers the condition needs (round(), trunc(), a nested conditional) must
+  # be assigned before the `if` line, not inside its first branch.
+  cond_pre <- dsl_take_hoists(ctx, label)
 
   branch_lines <- function(branch) {
-    stmts <- if (identical(dsl_call_head(branch), "{")) as.list(branch[-1]) else list(branch)
+    stmts <- dsl_flatten_braces(list(branch))
     out <- dsl_lines()
     for (s in stmts) {
+      # An else-if chain parses as an `if` in the else branch; nested
+      # conditionals are statements of their own.
+      if (identical(dsl_call_head(s), "if")) {
+        out <- dsl_c(out, dsl_if_statement(s, ctx, block_label))
+        next
+      }
       if (!dsl_is_assign(s)) {
         dsl_unsupported(
-          s, sprintf("Only assignments are supported inside a conditional in the %s:", block_label),
-          "Write the assignment for each case instead of using a loop."
+          s, sprintf("Only assignments and if/else are supported inside a conditional in the %s:", block_label),
+          "Write one assignment per value in each branch."
         )
       }
       lhs <- s[[2]]
       if (!is.symbol(lhs)) {
         dsl_unsupported(
-          s, sprintf("A conditional in the %s here can only choose between scalar values:", block_label),
-          "Make the equation itself conditional, for example dx[1] <- if (cond) a else b."
+          s, sprintf("A conditional in the %s can only choose between scalar values:", block_label),
+          dsl_conditional_hint(block_label)
         )
       }
       stmt_label <- dsl_statement_label(block_label, s)
@@ -922,7 +1123,7 @@ dsl_if_statement <- function(expr, ctx, block_label) {
   else_lines <- if (length(args) == 3L) branch_lines(args[[3]]) else dsl_lines()
 
   indent <- function(x) ifelse(nzchar(x), paste0("  ", x), x)
-  body <- dsl_c(dsl_lines(sprintf("if (%s) {", condition), label))
+  body <- dsl_c(cond_pre, dsl_lines(sprintf("if (%s) {", condition), label))
   body <- dsl_c(body, dsl_lines(indent(dsl_text(then_lines)), dsl_src(then_lines)))
   if (length(dsl_text(else_lines)) > 0L) {
     body <- dsl_c(
@@ -932,6 +1133,33 @@ dsl_if_statement <- function(expr, ctx, block_label) {
     )
   }
   dsl_c(body, dsl_lines("}", label))
+}
+
+# How to make an equation conditional, phrased for the block it is in.
+dsl_conditional_hint <- function(block_label) {
+  example <- switch(block_label,
+    "equation block" = "dx[1] <- if (cond) a else b",
+    "output block" = "y[1] <- if (cond) a else b",
+    "initial-conditions block" = "x[1] <- if (cond) a else b",
+    NULL
+  )
+  if (is.null(example)) {
+    return("Assign a scalar variable in each branch, for example if (cond) { v1 <- a } else { v1 <- b }.")
+  }
+  sprintf("Make the equation itself conditional, for example %s.", example)
+}
+
+# Expand nested braces: `{ a; { b; c } }` is the same as `{ a; b; c }` in R.
+dsl_flatten_braces <- function(stmts) {
+  out <- list()
+  for (s in stmts) {
+    if (identical(dsl_call_head(s), "{")) {
+      out <- c(out, dsl_flatten_braces(as.list(s[-1])))
+    } else {
+      out[[length(out) + 1L]] <- s
+    }
+  }
+  out
 }
 
 # Emit `derive` assignments from a secondary-equation block.
@@ -947,8 +1175,8 @@ dsl_sec_block <- function(fun, ctx) {
     }
     if (!dsl_is_assign(e)) {
       dsl_unsupported(
-        e, "Only assignments are supported in the secondary block:",
-        "Loops are not part of the model language; write one assignment per value."
+        e, "Only assignments and if/else are supported in the secondary block:",
+        "Write one assignment per value, for example ke <- cl / v."
       )
     }
     lhs <- e[[2]]
@@ -969,7 +1197,7 @@ dsl_sec_block <- function(fun, ctx) {
 
 # Emit route-property modifiers (`lag(...)` / `fa(...)`) from a lag/fa block.
 # `target` is the DSL property name ("lag" or "fa"); the R block assigns to
-# `lag[j]` / `fa[j]` where `j` is the 1-based input index.
+# `lag[j]` / `fa[j]` where `j` is the input label (`lag[1]`, `lag[oral]`).
 dsl_route_property_block <- function(fun, target, ctx) {
   exprs <- if (is.null(fun)) list() else dsl_body_stmts(fun)
   derived <- dsl_lines()
@@ -987,13 +1215,15 @@ dsl_route_property_block <- function(fun, target, ctx) {
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
       if (tgt != target) {
-        cli::cli_abort("Unexpected indexed assignment to {.code {tgt}[{idx}]} in {target} block.")
+        cli::cli_abort("Unexpected indexed assignment to {.code {tgt}[...]} in {target} block.")
       }
-      key <- as.character(idx)
+      key <- pm_index_label(lhs[[3]])
+      if (is.null(key)) {
+        cli::cli_abort("The {target} block must index inputs by a literal label, such as {.code {target}[1]} or {.code {target}[oral]}.")
+      }
       if (key %in% seen_inputs) {
-        cli::cli_abort("The {target} block assigns input {idx} more than once.")
+        cli::cli_abort("The {target} block assigns input {key} more than once.")
       }
       seen_inputs <- c(seen_inputs, key)
       # A route property cannot take a conditional directly, so any conditional
@@ -1002,7 +1232,7 @@ dsl_route_property_block <- function(fun, target, ctx) {
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
       lines <- dsl_c(
         lines,
-        dsl_lines(sprintf("%s(%s) = %s", target, pm_input_label(idx), values[[key]]), label)
+        dsl_lines(sprintf("%s(%s) = %s", target, key, values[[key]]), label)
       )
     } else {
       name <- tolower(as.character(lhs))
@@ -1019,8 +1249,9 @@ dsl_route_property_block <- function(fun, target, ctx) {
 }
 
 # Emit `init(...)` statements from an initial-conditions block.
-dsl_ini_block <- function(fun, ctx) {
+dsl_ini_block <- function(fun, ctx, prior = character(0)) {
   exprs <- dsl_body_stmts(fun)
+  dsl_check_statement_order(exprs, "initial-conditions block", prior)
   derived <- dsl_lines()
   lines <- dsl_lines()
   for (stmt in exprs) {
@@ -1038,13 +1269,13 @@ dsl_ini_block <- function(fun, ctx) {
     rhs <- e[[3]]
     if (identical(dsl_call_head(lhs), "[")) {
       tgt <- tolower(as.character(lhs[[2]]))
-      idx <- as.integer(lhs[[3]])
-      if (tgt != "x") {
-        cli::cli_abort("Unexpected indexed assignment to {.code {tgt}[{idx}]} in initial-conditions block.")
+      idx <- pm_index_label(lhs[[3]])
+      if (tgt != "x" || is.null(idx)) {
+        cli::cli_abort("Unexpected indexed assignment to {.code {deparse1(lhs)}} in initial-conditions block.")
       }
       code <- expr_to_dsl(rhs, ctx, allow_if = TRUE)
       derived <- dsl_c(derived, dsl_take_hoists(ctx, label))
-      lines <- dsl_c(lines, dsl_lines(sprintf("init(x%d) = %s", idx, code), label))
+      lines <- dsl_c(lines, dsl_lines(sprintf("init(%s) = %s", pm_state_ident(idx), code), label))
     } else {
       name <- tolower(as.character(lhs))
       code <- expr_to_dsl(rhs, ctx, allow_if = TRUE)
@@ -1068,28 +1299,29 @@ dsl_ini_block <- function(fun, ctx) {
 # Returns a list of `{kind, input, label, comp, scale}` route declarations.
 dsl_finalize_routes <- function(routes) {
   by_input <- list()
-  seen_inputs <- integer(0)
+  seen_inputs <- character(0)
   for (r in routes) {
-    key <- as.character(r$input)
+    key <- r$input
     if (is.null(by_input[[key]])) {
       by_input[[key]] <- list()
-      seen_inputs <- c(seen_inputs, r$input)
+      seen_inputs <- c(seen_inputs, key)
     }
     by_input[[key]][[length(by_input[[key]]) + 1L]] <- r
   }
 
   final_routes <- list()
 
-  for (inp in sort(unique(seen_inputs))) {
-    grp <- by_input[[as.character(inp)]]
+  # Routes are declared in the order their inputs first appear in the model.
+  for (inp in seen_inputs) {
+    grp <- by_input[[inp]]
 
     for (kd in c("bolus", "infusion")) {
       kind_routes <- Filter(function(r) identical(r$kind, kd), grp)
-      comps <- unique(vapply(kind_routes, function(r) as.integer(r$comp), integer(1)))
+      comps <- unique(vapply(kind_routes, function(r) as.character(r$comp), character(1)))
       if (length(comps) == 0) next
       if (length(comps) > 1) {
         cli::cli_abort(c(
-          "x" = "Input {inp} directs a {kd} into more than one compartment.",
+          "x" = "Input {inp} directs {if (kd == 'infusion') 'an' else 'a'} {kd} into more than one compartment.",
           "i" = "Each input may direct a bolus (or an infusion) into a single compartment."
         ))
       }
@@ -1104,7 +1336,7 @@ dsl_finalize_routes <- function(routes) {
       scale <- if (length(scaled) == 1) scaled[[1]]$scale else NULL
 
       final_routes[[length(final_routes) + 1L]] <- list(
-        kind = kd, input = inp, label = pm_input_label(inp), comp = comps[[1]], scale = scale
+        kind = kd, input = inp, label = inp, comp = comps[[1]], scale = scale
       )
     }
   }
@@ -1115,58 +1347,254 @@ dsl_finalize_routes <- function(routes) {
 # ---------------------------------------------------------------------------
 # Input / output labels
 # ---------------------------------------------------------------------------
-# pharmsol identifies dose routes and output equations by *label*, and rejects
-# bare numeric labels in DSL source: a numeric identifier `n` must be written
-# `input_n` (route) or `outeq_n` (output). Pmetrics therefore canonicalises
-# purely numeric `INPUT`/`OUTEQ` identifiers to that form and passes every other
-# identifier through untouched. Identifiers are never renumbered.
+# pharmsol identifies dose routes and output equations by *label*, matched by
+# exact name and never by position. A numeric identifier is a plain name: data
+# `OUTEQ = 1` matches the output declared as `1`, and `"01"` is a different
+# label. The data's `INPUT`/`OUTEQ` values are passed to the backend unchanged.
+#
+# In R-defined models a label is the index of `y[...]`, `b[...]`/`bolus[...]`,
+# `r[...]`/`rateiv[...]`, `lag[...]` or `fa[...]`: a positive integer literal
+# (`y[1]`), a bare name (`y[cp]`) or a string (`y["cp"]`).
 
-pm_label <- function(x, prefix) {
-  x <- as.character(x)
-  numeric_label <- !is.na(x) & grepl("^[[:space:]]*[0-9]+[[:space:]]*$", x)
-  x[numeric_label] <- paste0(prefix, trimws(x[numeric_label]))
-  x
+# Every block that may be indexed by an input or output label.
+pm_label_targets <- function() {
+  c("y", "b", "bolus", "r", "rateiv", "lag", "fa")
 }
 
-# Canonical pharmsol route label for a Pmetrics `INPUT` identifier.
-pm_input_label <- function(x) pm_label(x, "input_")
+# A label the DSL can declare: an identifier or a non-negative integer.
+pm_valid_label <- function(x) {
+  !is.na(x) & grepl("^([A-Za-z_][A-Za-z0-9_]*|[0-9]+)$", x)
+}
 
-# Canonical pharmsol output label for a Pmetrics `OUTEQ` identifier.
-pm_output_label <- function(x) pm_label(x, "outeq_")
+# The label written as the index of a `[` call, or NULL when the index is not a
+# literal label (for example `y[i + 1]`).
+pm_index_label <- function(idx) {
+  # A number is written as given (1.5 stays "1.5") and then checked below,
+  # so a label the DSL cannot declare is reported instead of dropped.
+  label <- if (is.numeric(idx) && length(idx) == 1 && is.finite(idx)) {
+    pm_label_col(idx)
+  } else if (is.symbol(idx)) {
+    as.character(idx)
+  } else if (is.character(idx) && length(idx) == 1) {
+    idx
+  } else {
+    return(NULL)
+  }
+  if (!pm_valid_label(label)) {
+    cli::cli_abort(
+      c(
+        "x" = "{.val {label}} cannot be used as a label.",
+        "i" = "Use a whole number such as {.code y[1]} or {.code x[2]}, or a name made of letters, digits and underscores, such as {.code y[cp]} or {.code x[gut]}."
+      ),
+      call = NULL
+    )
+  }
+  label
+}
+
+# The label of an indexed `target[...]` expression, or NULL.
+pm_expr_label <- function(expr, targets) {
+  if (!is.call(expr) || !identical(expr[[1]], as.name("["))) {
+    return(NULL)
+  }
+  if (!tolower(as.character(expr[[2]])) %in% targets) {
+    return(NULL)
+  }
+  pm_check_single_index(expr)
+  pm_index_label(expr[[3]])
+}
+
+# `x[]` and `y[1, 2]` name no single compartment, input or output.
+pm_check_single_index <- function(expr) {
+  if (length(expr) != 3L || identical(expr[[3]], quote(expr = ))) {
+    cli::cli_abort(
+      c(
+        "x" = "{.code {dsl_expr_label(expr)}} must have exactly one index.",
+        "i" = "Use one literal label, such as {.code y[1]} or {.code x[gut]}."
+      ),
+      call = NULL
+    )
+  }
+  invisible(NULL)
+}
+
+# Unique labels *assigned* to any of `targets` (e.g. `y[cp] <- ...`), in the
+# order they first appear. Declaration order is the order the model declares
+# its outputs to the backend.
+get_assignment_labels <- function(fn_or_expr, targets) {
+  if (is.null(fn_or_expr)) {
+    return(character(0))
+  }
+  targets <- tolower(targets)
+  found <- character(0)
+  walk <- function(expr) {
+    if (is.call(expr)) {
+      if (dsl_is_assign(expr)) {
+        label <- pm_expr_label(expr[[2]], targets)
+        if (!is.null(label)) found <<- c(found, label)
+      }
+      lapply(as.list(expr), walk)
+    }
+    invisible(NULL)
+  }
+  walk(if (is.function(fn_or_expr)) body(fn_or_expr) else fn_or_expr)
+  unique(found)
+}
+
+# The output labels of an R-defined model's `out` block, in declaration order.
+out_block_labels <- function(fun) {
+  get_assignment_labels(fun, "y")
+}
+
+# Unique labels used as the index of any of `targets` (read or assigned), in
+# the order they first appear. Non-literal indices are skipped.
+get_index_labels <- function(fn_or_expr, targets) {
+  if (is.null(fn_or_expr)) {
+    return(character(0))
+  }
+  targets <- tolower(targets)
+  found <- character(0)
+  walk <- function(expr) {
+    if (is.call(expr)) {
+      label <- pm_expr_label(expr, targets)
+      if (!is.null(label)) found <<- c(found, label)
+      lapply(as.list(expr), walk)
+    }
+    invisible(NULL)
+  }
+  walk(if (is.function(fn_or_expr)) body(fn_or_expr) else fn_or_expr)
+  unique(found)
+}
+
+# The state (compartment) labels of an R-defined ODE model, in the order the
+# DSL declares them. A state is written `x[2]` or `x[gut]`; `x[2]` is the label
+# "2". Numbered states come first in numeric order (so an all-numbered model
+# declares `x1, x2, ...` as before), then named states in the order they first
+# appear.
+model_state_labels <- function(arg_list) {
+  labels <- unique(c(
+    get_index_labels(arg_list$eqn, c("dx", "x")),
+    get_index_labels(arg_list$ini, "x"),
+    get_index_labels(arg_list$out, "x")
+  ))
+  # Labels are kept exactly as written: "01" and "1" are two compartments.
+  numbered <- grepl("^[0-9]+$", labels)
+  num <- labels[numbered]
+  c(num[order(as.numeric(num), num)], labels[!numbered])
+}
+
+# The DSL identifier of a state label. DSL states must be identifiers, so the
+# number `2` is written `x2`; a name such as `gut` is used as it is.
+pm_state_ident <- function(label) {
+  label <- as.character(label)
+  numbered <- grepl("^[0-9]+$", label)
+  label[numbered] <- paste0("x", label[numbered])
+  label
+}
+
+# The R label of a DSL state identifier: `x2` -> "2", `gut` -> "gut". R models
+# render numbered states as `x<n>`; a DSL model's state names (and array slots
+# such as `transit[0]`) are their own labels.
+pm_state_label <- function(ident, labels = NULL) {
+  ident <- as.character(ident)
+  if (length(labels) == 0) {
+    return(ident)
+  }
+  label <- labels[match(ident, pm_state_ident(labels))]
+  ifelse(is.na(label), ident, label)
+}
 
 # The model's output labels, in declaration order. DSL models declare them
-# explicitly; R-defined models declare outputs as `y[i]`.
+# explicitly; R-defined models declare outputs as `y[label]`.
 model_output_labels <- function(model) {
   if (!is.null(model$model_list$outputs)) {
     as.character(model$model_list$outputs)
   } else {
-    pm_output_label(seq_len(model$model_list$n_out))
+    out_block_labels(model$arg_list$out)
   }
 }
 
-# Rewrite the `INPUT`/`OUTEQ` columns of a written Pmetrics data file to their
-# canonical pharmsol labels, so the data agrees with the labels declared in the
-# DSL. Only the file handed to the backend is touched; the user's data is not.
-label_data_csv <- function(path) {
-  if (!file.exists(path)) {
-    return(invisible(path))
-  }
-
-  df <- utils::read.csv(
-    path,
-    check.names = FALSE, colClasses = "character",
-    na.strings = character(0), stringsAsFactors = FALSE
+# Input, output and compartment labels that clash with another name in the
+# model. A bare name such as `y[cp]` reads like a variable, so a label that is
+# also a parameter, covariate, variable or compartment would be ambiguous, and a
+# label that is a word of the model language cannot be declared at all.
+#
+# Returns one message per clash, naming what the label clashes with. Labels and
+# compartment names are written into the model exactly as given, so they are
+# compared exactly (`x[T]` is not the reserved `t`); variables are lower-cased
+# when the model is built, so a label is compared with them in lower case.
+label_name_conflicts <- function(arg_list, template_aliases = character(0), template_states = character(0)) {
+  out_labels <- out_block_labels(arg_list$out)
+  input_labels <- unique(c(
+    eqn_route_inputs(arg_list$eqn, "bolus"),
+    eqn_route_inputs(arg_list$eqn, "infusion"),
+    get_assignment_labels(arg_list$lag, "lag"),
+    get_assignment_labels(arg_list$fa, "fa")
+  ))
+  is_named <- function(x) !grepl("^[0-9]+$", x)
+  # An analytical template declares states x1..xn whether or not the model
+  # refers to them.
+  state_labels <- unique(c(model_state_labels(arg_list), template_states))
+  named_states <- setdiff(state_labels[is_named(state_labels)], template_states)
+  numbered_states <- state_labels[!is_named(state_labels)]
+  labels <- c(
+    stats::setNames(out_labels[is_named(out_labels)], rep("Output", sum(is_named(out_labels)))),
+    stats::setNames(input_labels[is_named(input_labels)], rep("Input", sum(is_named(input_labels))))
   )
-  cols <- toupper(names(df))
-  input_col <- match("INPUT", cols)
-  outeq_col <- match("OUTEQ", cols)
-
-  if (!is.na(input_col)) df[[input_col]] <- pm_input_label(df[[input_col]])
-  if (!is.na(outeq_col)) df[[outeq_col]] <- pm_output_label(df[[outeq_col]])
-
-  utils::write.csv(df, path, row.names = FALSE, quote = FALSE, na = ".")
-  invisible(path)
+  if (length(labels) == 0 && length(named_states) == 0 && length(template_aliases) == 0) {
+    return(character(0))
+  }
+  params <- tolower(names(arg_list$pri))
+  covs <- tolower(names(arg_list$cov))
+  vars <- setdiff(unique(unlist(lapply(
+    list(arg_list$sec, arg_list$eqn, arg_list$out, arg_list$ini, arg_list$lag, arg_list$fa),
+    dsl_assigned_names
+  ))), c("dx", "y", "x", "lag", "fa", "b", "bolus", "r", "rateiv"))
+  reserved <- c("t", pm_dsl_reserved_names())
+  name_kind <- function(name) {
+    if (name %in% params) "a parameter"
+    else if (name %in% covs) "a covariate"
+    else if (name %in% vars) "a variable"
+    else if (name %in% names(template_aliases)) {
+      sprintf("a name the %s template defines", template_aliases[[name]])
+    }
+    else NULL
+  }
+  msgs <- character(0)
+  for (i in seq_along(labels)) {
+    label <- unname(labels[i])
+    what <- sprintf("%s label \"%s\"", names(labels)[i], label)
+    if (label %in% reserved) {
+      msgs <- c(msgs, sprintf("%s is a reserved word of the model language.", what))
+    } else if (label %in% pm_state_ident(state_labels)) {
+      comp <- state_labels[match(label, pm_state_ident(state_labels))]
+      msgs <- c(msgs, sprintf("%s is also the name of compartment x[%s].", what, comp))
+    } else if (!is.null(kind <- name_kind(tolower(label)))) {
+      msgs <- c(msgs, sprintf("%s is also %s.", what, kind))
+    }
+  }
+  for (state in named_states) {
+    what <- sprintf("Compartment x[%s]", state)
+    if (state %in% c(reserved, "x", "dx", "y", "b", "r", "bolus", "rateiv", "cov", "p")) {
+      msgs <- c(msgs, sprintf("%s uses a reserved word of the model language.", what))
+    } else if (state %in% pm_state_ident(numbered_states)) {
+      num <- numbered_states[match(state, pm_state_ident(numbered_states))]
+      msgs <- c(msgs, sprintf("%s has the name compartment x[%s] gets in the model language.", what, num))
+    } else if (!is.null(kind <- name_kind(state))) {
+      msgs <- c(msgs, sprintf("%s has the same name as %s.", what, kind))
+    }
+  }
+  # Analytical templates define a few names of their own (`kcp = k12`); the
+  # model cannot use them for something else.
+  for (alias in intersect(names(template_aliases), c(params, covs, vars))) {
+    msgs <- c(msgs, sprintf(
+      "\"%s\" is a name the %s template defines, so it cannot also be a parameter, covariate or variable.",
+      alias, template_aliases[[alias]]
+    ))
+  }
+  unique(msgs)
 }
+
 dsl_analytical_structure <- function(tem) {
   dplyr::case_when(
     tem == "one_comp_iv" ~ "one_compartment",
@@ -1203,6 +1631,32 @@ dsl_analytical_param_map <- function(structure) {
   )
 }
 
+# The names an analytical template defines for itself (`kcp = k12`), named by
+# the template, so a model that also uses one of them can be told why.
+pm_template_aliases <- function(template) {
+  if (is.null(template) || length(template) != 1L || is.na(template)) {
+    return(character(0))
+  }
+  structure <- dsl_analytical_structure(template)
+  if (is.na(structure)) {
+    return(character(0))
+  }
+  alias_names <- names(dsl_analytical_param_map(structure))
+  stats::setNames(rep(template, length(alias_names)), alias_names)
+}
+
+# The state labels an analytical template declares ("1", "2", ...).
+pm_template_states <- function(template) {
+  if (is.null(template) || length(template) != 1L || is.na(template)) {
+    return(character(0))
+  }
+  structure <- dsl_analytical_structure(template)
+  if (is.na(structure)) {
+    return(character(0))
+  }
+  as.character(seq_len(dsl_analytical_state_count(structure)))
+}
+
 # Assemble the full pharmsol DSL text for a PM_model object.
 model_to_dsl <- function(model) {
   dsl_render(model)$text
@@ -1233,8 +1687,24 @@ dsl_render <- function(model) {
     unlist(lapply(
       list(arg_list$sec, arg_list$eqn, arg_list$out, arg_list$ini, arg_list$lag, arg_list$fa),
       dsl_assigned_names
-    ))
+    )),
+    # Compartments are DSL identifiers too (`x[gut]` -> `gut`).
+    if (identical(type, "Analytical")) character(0) else pm_state_ident(model_state_labels(arg_list))
   ))
+
+  # A bare label such as `y[cp]` must not reuse a variable name.
+  aliases <- pm_template_aliases(if (identical(type, "Analytical")) model_list$name else NULL)
+  conflicts <- label_name_conflicts(
+    arg_list, aliases,
+    pm_template_states(if (identical(type, "Analytical")) model_list$name else NULL)
+  )
+  if (length(conflicts) > 0) {
+    cli::cli_abort(c(
+      "x" = "Some labels or names clash:",
+      stats::setNames(conflicts, rep("*", length(conflicts))),
+      "i" = "Rename one of each pair. Labels are matched exactly, including case."
+    ), call = NULL)
+  }
 
   header <- character(0)
   header <- c(header, sprintf("name = %s", if (is.null(model_list$name)) "user" else model_list$name))
@@ -1274,16 +1744,16 @@ dsl_render <- function(model) {
     fa_values <- fa$values
   }
 
-  eqn <- dsl_eqn_block(arg_list$eqn, ctx, fa_values)
+  eqn <- dsl_eqn_block(arg_list$eqn, ctx, fa_values, prior = dsl_assigned_names(arg_list$sec))
   derived <- dsl_c(derived, eqn$derived)
   routes <- dsl_finalize_routes(eqn$routes)
 
-  out <- dsl_out_block(arg_list$out, ctx)
+  out <- dsl_out_block(arg_list$out, ctx, prior = dsl_assigned_names(arg_list$sec))
   derived <- dsl_c(derived, out$derived)
 
   init_lines <- dsl_lines()
   if (!is.null(arg_list$ini)) {
-    ini <- dsl_ini_block(arg_list$ini, ctx)
+    ini <- dsl_ini_block(arg_list$ini, ctx, prior = dsl_assigned_names(arg_list$sec))
     derived <- dsl_c(derived, ini$derived)
     init_lines <- ini$lines
   }
@@ -1295,28 +1765,29 @@ dsl_render <- function(model) {
     lag_lines <- lag$lines
   }
 
-  # Every fa value must multiply a declared bolus term.
-  if (!is.null(fa_values)) {
-    bolus_inputs <- vapply(Filter(function(r) r$kind == "bolus", routes),
-      function(r) as.character(r$input), character(1))
-    for (key in names(fa_values)) {
-      if (!key %in% bolus_inputs) {
-        cli::cli_abort("The fa block references input {key}, which has no bolus term.")
+  # lag and fa apply to bolus doses only, so each must name a bolus input.
+  bolus_inputs <- vapply(Filter(function(r) r$kind == "bolus", routes),
+    function(r) as.character(r$input), character(1))
+  infusion_inputs <- vapply(Filter(function(r) r$kind == "infusion", routes),
+    function(r) as.character(r$input), character(1))
+  for (block in c("lag", "fa")) {
+    keys <- get_assignment_labels(arg_list[[block]], block)
+    for (key in setdiff(keys, bolus_inputs)) {
+      reason <- if (key %in% infusion_inputs) {
+        "is an infusion input; {block} only applies to bolus doses"
+      } else {
+        "has no bolus term in the equation block"
       }
+      cli::cli_abort(c(
+        "x" = paste0("The {block} block references input {.val {key}}, which ", reason, "."),
+        "i" = "Bolus inputs of this model: {.val {if (length(bolus_inputs)) bolus_inputs else 'none'}}."
+      ), call = NULL)
     }
   }
 
-  # Number of states and outputs.
-  n_states <- max(
-    get_max_assignment_index(arg_list$eqn, "dx"),
-    get_max_index(arg_list$eqn, "x"),
-    if (!is.null(arg_list$ini)) get_max_index(arg_list$ini, "x") else 0L,
-    get_max_index(arg_list$out, "x")
-  )
-  n_out <- get_max_assignment_index(arg_list$out, "y")
-
-  states <- paste0("x", seq_len(n_states))
-  outputs <- pm_output_label(seq_len(n_out))
+  # States (compartments) and outputs, by label.
+  states <- pm_state_ident(model_state_labels(arg_list))
+  outputs <- out_block_labels(arg_list$out)
 
   # Inputs remain explicit in the derivatives; the DSL infers their routes.
   # Derived values precede lag, initial conditions, and derivatives.
@@ -1361,12 +1832,33 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
     ))
   }
 
-  out <- dsl_out_block(arg_list$out, ctx)
+  # Analytical structures have numbered compartments only.
+  named_states <- get_index_labels(arg_list$out, "x")
+  named_states <- named_states[!grepl("^[0-9]+$", named_states)]
+  if (length(named_states) > 0) {
+    cli::cli_abort(c(
+      "x" = "Analytical models have numbered compartments; {.code x[{named_states[1]}]} cannot be used.",
+      "i" = "Refer to compartments by number, for example {.code x[1]}."
+    ), call = NULL)
+  }
+  out <- dsl_out_block(arg_list$out, ctx, prior = dsl_assigned_names(arg_list$sec))
   derived <- dsl_c(derived, out$derived)
 
   has_absorption <- stringr::str_detect(structure, "absorption")
   if (!has_absorption && (!is.null(arg_list$lag) || !is.null(arg_list$fa))) {
     cli::cli_abort("The `lag` and `fa` blocks can only be used with analytical bolus models.")
+  }
+
+  # Analytical templates take one dose route, declared as input `1` below.
+  route_props <- c(
+    get_assignment_labels(arg_list$lag, "lag"),
+    get_assignment_labels(arg_list$fa, "fa")
+  )
+  if (any(route_props != "1")) {
+    cli::cli_abort(c(
+      "x" = "Analytical models have a single dose input, labelled {.val 1}.",
+      "i" = "Write {.code lag[1]} and {.code fa[1]}, and use {.code INPUT = 1} in the data."
+    ), call = NULL)
   }
 
   lag_lines <- dsl_lines()
@@ -1395,16 +1887,15 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
   # Determine the number of compartments the structure requires.
   n_states <- dsl_analytical_state_count(structure)
   states <- paste0("x", seq_len(n_states))
-  n_out <- get_max_assignment_index(arg_list$out, "y")
-  outputs <- pm_output_label(seq_len(n_out))
+  outputs <- out_block_labels(arg_list$out)
 
   # Declare the dose route. Absorption ("bolus") templates receive a bolus into
   # the depot (x1); IV templates receive an infusion into the central
   # compartment (x1).
   route_line <- if (has_absorption) {
-    sprintf("bolus(%s) -> x1", pm_input_label(1))
+    "bolus(1) -> x1"
   } else {
-    sprintf("infusion(%s) -> x1", pm_input_label(1))
+    "infusion(1) -> x1"
   }
 
   body <- dsl_c(
@@ -1434,4 +1925,101 @@ dsl_analytical_state_count <- function(structure) {
     stringr::str_starts(structure, "three_compartments") ~ 3L + as.integer(stringr::str_detect(structure, "absorption")),
     .default = NA_integer_
   )
+}
+
+# ---------------------------------------------------------------------------
+# Data checks before running the backend
+# ---------------------------------------------------------------------------
+
+# The bolus and infusion input labels a model accepts.
+model_route_inputs <- function(model) {
+  ml <- model$model_list
+  if (isTRUE(ml$from_dsl)) {
+    return(list(
+      bolus = as.character(ml$route_inputs$bolus),
+      infusion = as.character(ml$route_inputs$infusion)
+    ))
+  }
+  if (identical(ml$type, "Analytical")) {
+    # Analytical templates take one dose input, "1": a bolus into the depot
+    # for absorption templates, an infusion for IV templates.
+    structure <- dsl_analytical_structure(ml$name)
+    absorption <- !is.na(structure) && grepl("absorption", structure)
+    return(list(
+      bolus = if (absorption) "1" else character(0),
+      infusion = if (absorption) character(0) else "1"
+    ))
+  }
+  list(
+    bolus = eqn_route_inputs(model$arg_list$eqn, "bolus"),
+    infusion = eqn_route_inputs(model$arg_list$eqn, "infusion")
+  )
+}
+
+# Problems with the INPUT and OUTEQ labels of `data` (standard data rows) for
+# `model`, as messages. Labels are matched exactly, so "CP" is not `y[cp]` and
+# "02" is not `y[2]`. A dose with DUR = 0 is a bolus and needs a bolus term for
+# its input; a dose with DUR > 0 is an infusion and needs an infusion term.
+# Checking here names the label; the backend would only report a 0-based index.
+pm_data_label_problems <- function(model, data) {
+  msgs <- character(0)
+  fmt <- function(x) paste0("\"", x, "\"", collapse = ", ")
+  routes <- model_route_inputs(model)
+  model_inputs <- unique(c(routes$bolus, routes$infusion))
+  evid <- suppressWarnings(as.numeric(data$evid))
+  # EVID 4 (reset) rows can carry a dose too.
+  doses <- data[!is.na(evid) & evid %in% c(1, 4) & !is.na(data$input) & !is.na(data$dose), , drop = FALSE]
+  if (nrow(doses) > 0) {
+    input <- pm_label_col(doses$input)
+    dur <- suppressWarnings(as.numeric(doses$dur))
+    dur[is.na(dur)] <- 0
+    unknown <- setdiff(unique(input), model_inputs)
+    if (length(unknown) > 0) {
+      msgs <- c(msgs, sprintf(
+        "INPUT %s in the data %s not %s of the model (model inputs: %s). Labels are matched exactly, including case.",
+        fmt(unknown), if (length(unknown) == 1) "is" else "are",
+        if (length(unknown) == 1) "an input" else "inputs",
+        if (length(model_inputs)) fmt(model_inputs) else "none"
+      ))
+    }
+    template <- identical(model$model_list$type, "Analytical") && !isTRUE(model$model_list$from_dsl)
+    as_bolus <- setdiff(unique(input[dur == 0]), c(unknown, routes$bolus))
+    if (length(as_bolus) > 0) {
+      fix <- if (template) {
+        sprintf("The %s template takes infusions only; give the dose a duration, or use a template with absorption.", model$model_list$name)
+      } else {
+        sprintf("Add a bolus term such as b[%s], or give the dose a duration.", as_bolus[1])
+      }
+      msgs <- c(msgs, sprintf(
+        "INPUT %s is given as a bolus (DUR = 0) in the data, but the model has only an infusion for it. %s",
+        fmt(as_bolus), fix
+      ))
+    }
+    as_infusion <- setdiff(unique(input[dur > 0]), c(unknown, routes$infusion))
+    if (length(as_infusion) > 0) {
+      fix <- if (template) {
+        sprintf("The %s template takes bolus doses only; set DUR to 0, or use an IV template.", model$model_list$name)
+      } else {
+        sprintf("Add an infusion term such as rateiv[%s], or set DUR to 0.", as_infusion[1])
+      }
+      msgs <- c(msgs, sprintf(
+        "INPUT %s is given as an infusion (DUR > 0) in the data, but the model has only a bolus for it. %s",
+        fmt(as_infusion), fix
+      ))
+    }
+  }
+  model_outputs <- model_output_labels(model)
+  obs <- !is.na(evid) & evid == 0 & !is.na(data$outeq)
+  if (any(obs) && length(model_outputs) > 0) {
+    unknown <- setdiff(unique(pm_label_col(data$outeq[obs])), model_outputs)
+    if (length(unknown) > 0) {
+      msgs <- c(msgs, sprintf(
+        "OUTEQ %s in the data %s not %s of the model (model outputs: %s). Labels are matched exactly, including case.",
+        fmt(unknown), if (length(unknown) == 1) "is" else "are",
+        if (length(unknown) == 1) "an output" else "outputs",
+        fmt(model_outputs)
+      ))
+    }
+  }
+  msgs
 }

@@ -51,7 +51,7 @@ PM_op <- R6::R6Class(
     pred.type = NULL,
     #' @field icen Predictions based on mean or median of Bayesian `pred.type`parameter values
     icen = NULL,
-    #' @field outeq output equation number
+    #' @field outeq output equation label (character), e.g. `"1"` or `"cp"`
     outeq = NULL,
     #' @field occasion Observation occasion number for each subject; occasions are
     #' delimited by dose reset events (`EVID = 4`).
@@ -130,20 +130,7 @@ PM_op <- R6::R6Class(
   private = list(
     make = function(data, path) {
       if (file.exists(file.path(path, "pred.csv"))) {
-        op_raw <- readr::read_csv(
-          file = file.path(path, "pred.csv"),
-          col_types = list(
-            time = readr::col_double(),
-            outeq = readr::col_integer(),
-            block = readr::col_integer(),
-            obs = readr::col_double(),
-            cens = readr::col_character(),
-            pop_mean = readr::col_double(),
-            pop_median = readr::col_double(),
-            post_mean = readr::col_double(),
-            post_median = readr::col_double()
-          ), show_col_types = FALSE
-        ) |> filter(!is.na(obs))
+        op_raw <- pm_read_pred_csv(file.path(path, "pred.csv")) |> filter(!is.na(obs))
 
         if (!"cens" %in% names(op_raw)) {
           op_raw <- op_raw |> mutate(cens = "none") # if cens column missing, assume all observed
@@ -166,6 +153,9 @@ PM_op <- R6::R6Class(
 
       if (file.exists(file.path(path, "settings.json"))) {
         config <- jsonlite::fromJSON(file.path(path, "settings.json"))
+        # Read error models unsimplified, so a legacy slot-indexed array stays an
+        # unnamed list rather than being collapsed into a data frame.
+        error_models <- jsonlite::read_json(file.path(path, "settings.json"))$errormodels$models
       } else if (inherits(data, "PM_op")) { # file not there, and already PM_op
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_op_data", "data.frame")
@@ -177,11 +167,13 @@ PM_op <- R6::R6Class(
         ))
         return(NULL)
       }
-      poly <- decode_error_model_rows(config$errormodels$models, op_raw$outeq)
+      # Current results key error models by output label; legacy results used a
+      # slot-indexed array, aligned here with the observed outputs.
+      poly <- decode_error_model_rows(error_models, op_raw$outeq)
 
       calc_obs_sd <- function(outeq, obs) {
         coeff <- poly |>
-          dplyr::filter(.data$outeq == outeq) |>
+          dplyr::filter(.data$outeq == .env$outeq) |>
           dplyr::slice_head(n = 1) |>
           dplyr::select(c0, c1, c2, c3)
 
@@ -214,7 +206,6 @@ PM_op <- R6::R6Class(
         ) |>
         select(-name) |>
         dplyr::rename(pred = value) |>
-        dplyr::mutate(outeq = normalize_engine_index(outeq)) |>
         dplyr::mutate(occasion = block + 1) |>
         dplyr::select(-block) |>
         # dplyr::mutate(obs = dplyr::na_if(obs, -99)) |> # obsolete
@@ -260,7 +251,8 @@ PM_op <- R6::R6Class(
 #' @param exclude `r template("exclude")`
 #' @param icen `r template("icen")`
 #' @param pred.type Either 'post' for a posterior object or 'pop' for a population object.  Default is 'post'.
-#' @param outeq `r template("outeq")`
+#' @param outeq `r template("outeq")` Outputs are identified by label (e.g. `1` or
+#' `"cp"`), matched exactly by name. Default (`NULL`) is the first output label.
 #' @param occasion `r template("occasion")` Default is missing, which results in all occasions included.
 #' @param block `r lifecycle::badge("deprecated")` Use `occasion` instead.
 #' @param marker `r template("marker")` Default is
@@ -347,7 +339,7 @@ plot.PM_op <- function(
   line = list(lm = NULL, loess = NULL, ref = NULL),
   marker = TRUE,
   resid = FALSE,
-  icen = "median", pred.type = "post", outeq = 1, occasion,
+  icen = "median", pred.type = "post", outeq = NULL, occasion,
   include, exclude,
   mult = 1,
   legend,
@@ -384,12 +376,7 @@ plot.PM_op <- function(
     occasion <- block
   }
 
-  if (max(outeq) > max(x$outeq)) {
-    cli::cli_abort(c(
-      "x" = "{.cls PM_op} object does not have {outeq} output equation{?s}.",
-      "i" = "Choose {max(x$outeq)} or fewer for {.code outeq}."
-    ))
-  }
+  outeq <- pm_resolve_labels(outeq, x$outeq, arg = "outeq")
   if (max(occasion) > max(x$occasion)) {
     cli::cli_abort(c(
       "x" = "{.cls PM_op} object does not have occasion {occasion}.",
@@ -791,7 +778,8 @@ plot.PM_op_data <- function(x, ...) {
 #' @param pred.type Either 'post' for a posterior object or 'pop' for a population object.  Default is 'post'.
 #' @param icen Can be either "median" for the predictions based on medians of `pred.type` parameter value
 #' distributions, or "mean".  Default is "median".
-#' @param outeq Output equation number.  Default is 1.
+#' @param outeq Output equation label (e.g. `1` or `"cp"`), matched exactly by
+#' name. Default (`NULL`) is the first output label.
 #' @param ... Not used.
 #' @return A list with three elements of class *summary.PM_op*.
 #' * sumstat A data frame with the minimum, first quartile, median, third quartile, maximum,
@@ -824,7 +812,7 @@ plot.PM_op_data <- function(x, ...) {
 summary.PM_op <- function(
   object, digits = max(3, getOption("digits") - 3),
   pred.type = "post", icen = "median",
-  outeq = 1, ...
+  outeq = NULL, ...
 ) {
   argList <- list(...)
   if ("type" %in% names(argList)) {
@@ -922,6 +910,12 @@ summary.PM_op <- function(
     cli::cli_abort(c("x" = "{.code object} must be a {.cls PM_op} or {.cls PM_op_data} object.", "i" = "See {.fn Pmetrics::summary.PM_op}."))
   }
 
+  # An unknown label is an error, not an empty summary.
+  outeq <- pm_resolve_labels(
+    if (is.null(outeq)) NULL else pm_label_col(outeq)[1],
+    object$outeq,
+    arg = "outeq"
+  )
   object <- object |> filter(outeq == !!outeq, pred.type == !!pred.type, icen == !!icen)
   if (all(is.na(object$obs))) {
     sumstat <- NA
@@ -1059,6 +1053,38 @@ print.summary.PM_op <- function(x, digits = getPMoptions("digits"), embed = FALS
 
 
 # Internal functions
+
+# Read a `pred.csv` file written by PMcore. `outeq` is returned as the output
+# label (character). Results from PMcore 0.30 and later write the label itself;
+# legacy results (identified by the missing `pop_mean_var` column) wrote 0-based
+# output slots, which are shifted to the 1-based numbers used in the model. The
+# prediction variance columns (`*_var`) are not used and are dropped. The
+# `legacy` attribute records whether the file predates output labels.
+pm_read_pred_csv <- function(file) {
+  pred <- readr::read_csv(
+    file = file,
+    col_types = readr::cols(
+      id = readr::col_guess(),
+      time = readr::col_double(),
+      outeq = readr::col_character(),
+      block = readr::col_integer(),
+      obs = readr::col_double(),
+      cens = readr::col_character(),
+      .default = readr::col_double()
+    ), show_col_types = FALSE
+  )
+  legacy <- !"pop_mean_var" %in% names(pred)
+  # Before PMcore 0.30, pred.csv held 0-based output slots; slot `k` is the
+  # output the model numbered `k + 1`.
+  pred$outeq <- if (legacy) {
+    pm_label_col(suppressWarnings(as.numeric(pred$outeq)) + 1)
+  } else {
+    pm_label_col(pred$outeq)
+  }
+  pred <- pred |> dplyr::select(-dplyr::ends_with("_var"))
+  attr(pred, "legacy") <- legacy
+  pred
+}
 
 # Extracts the relevant metrics from the summary.PM_op object based on curren user options
 get_metric_info <- function(pe) {

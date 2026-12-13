@@ -140,20 +140,26 @@ PM_valid <- R6::R6Class(
       purrr::walk2(names(valRes), valRes, \(x, y) self[[x]] <- y)
     },
     #' @description Replay captured NPDE summary statistics.
-    #' @param outeq Output equation number to replay.
+    #' @param outeq Output label to replay, as in the model outputs and the
+    #' data `outeq` column. Numbers are matched as labels, e.g. `1` matches `"1"`.
+    #' Default (`NULL`) is the first output label.
     #' @param tad Logical; replay TAD-based NPDE stats.
-    show_npde_stats = function(outeq = 1, tad = FALSE) {
+    show_npde_stats = function(outeq = NULL, tad = FALSE) {
       source <- if (isTRUE(tad)) self$npde_stats$tad else self$npde_stats$time
+      labels <- valid_npde_labels(source)
+      stats <- if (length(labels) > 0) {
+        valid_npde_get(source, pm_resolve_labels(outeq, labels))
+      }
 
-      if (is.null(source) || length(source) < outeq || is.null(source[[outeq]]) || length(source[[outeq]]) == 0) {
+      if (is.null(stats) || length(stats) == 0) {
         cli::cli_abort(c(
           "x" = "No captured NPDE statistics are available for the requested selection.",
           "i" = "Run validation again if you need to regenerate NPDE console summaries."
         ))
       }
 
-      cli::cli_text(source[[outeq]])
-      invisible(source[[outeq]])
+      cli::cli_text(stats)
+      invisible(stats)
     },
     #' @description
     #' Summarize a [PM_valid] object. Reports NPDE distribution statistics and a
@@ -169,7 +175,12 @@ PM_valid <- R6::R6Class(
         !is.null(self$simdata$data$obs$tad) &&
         any(!is.na(self$simdata$data$obs$tad))
 
-      nout <- length(self$npde)
+      # labels come from the data; NPDE entries that failed to compute may be
+      # missing from self$npde, so it is only a fallback
+      out_labels <- pm_sort_labels(self$opDF$outeq)
+      if (length(out_labels) == 0) {
+        out_labels <- valid_npde_labels(self$npde)
+      }
 
       # ------------------------------------------------------------------
       # Helpers
@@ -215,17 +226,17 @@ PM_valid <- R6::R6Class(
       }
 
       # Compute NPC for one output equation
-      compute_npc <- function(outeq_idx, use_tad = FALSE) {
+      compute_npc <- function(outeq_label, use_tad = FALSE) {
         time_col <- if (use_tad) "tad" else "time"
 
         sim_df <- self$simdata$data$obs |>
           dplyr::filter(
-            outeq == outeq_idx,
+            outeq == outeq_label,
             !is.na(.data[[time_col]])
           )
         obs_df <- self$opDF |>
           dplyr::filter(
-            outeq == outeq_idx,
+            outeq == outeq_label,
             !is.na(.data[[time_col]])
           )
 
@@ -304,11 +315,11 @@ PM_valid <- R6::R6Class(
 
       cli::cli_h1("PM_valid Summary")
 
-      for (i in seq_len(nout)) {
+      for (i in out_labels) {
         cli::cli_h2("Output Equation {i}")
 
         # NPDE stats (time)
-        stats_t <- self$npde_stats$time[[i]]
+        stats_t <- valid_npde_get(self$npde_stats$time, i)
         if (!is.null(stats_t) && length(stats_t) > 0) {
           cli::cli_text("{.strong NPDE (time)}")
           cat(paste(stats_t, collapse = "\n"), "\n")
@@ -316,7 +327,7 @@ PM_valid <- R6::R6Class(
 
         # NPDE stats (TAD)
         if (has_tad) {
-          stats_tad <- self$npde_stats$tad[[i]]
+          stats_tad <- valid_npde_get(self$npde_stats$tad, i)
           if (!is.null(stats_tad) && length(stats_tad) > 0) {
             cat("\n")
             cli::cli_text("{.strong NPDE (TAD)}")
@@ -945,10 +956,15 @@ PM_valid <- R6::R6Class(
         result$op
       }
 
+      # order outputs at the same time by label display order (numeric labels
+      # numerically, then alphabetical), never lexicographically, so rows stay
+      # aligned with the data and simulation order
       tempDF <- tempDF |>
         filter(obs != -99, time > 0, pred.type == "pop", icen == "median") |>
         includeExclude(includeID, excludeID) |>
-        arrange(id, time, outeq)
+        mutate(outeq = pm_label_col(outeq))
+      tempDF <- tempDF |>
+        arrange(id, time, match(outeq, pm_sort_labels(tempDF$outeq)))
 
       if (tad) {
         tempDF$tad <- dataSub$tad[dataSub$evid == 0]
@@ -1050,12 +1066,13 @@ PM_valid <- R6::R6Class(
       simobs <- simobs |> select(id, time, tad, out, outeq)
 
 
-      # get number of outeq
-      nout <- max(obs$outeq, na.rm = T)
-      npde <- vector("list", nout)
-      npdeTAD <- vector("list", nout)
-      npdeStats <- vector("list", nout)
-      npdeTADStats <- vector("list", nout)
+      # output labels; results are stored in lists named by label
+      simobs$outeq <- pm_label_col(simobs$outeq)
+      out_labels <- pm_sort_labels(obs$outeq)
+      npde <- setNames(vector("list", length(out_labels)), out_labels)
+      npdeTAD <- npde
+      npdeStats <- npde
+      npdeTADStats <- npde
 
       prepare_npde_pair <- function(obs_df, sim_df) {
         id_levels <- unique(obs_df$id)
@@ -1096,7 +1113,7 @@ PM_valid <- R6::R6Class(
         list(result = npde_obj, console = console_text)
       }
 
-      for (thisout in 1:nout) {
+      for (thisout in out_labels) {
         obs_sub <- obs |>
           dplyr::filter(outeq == thisout) |>
           dplyr::select(id, time, out) |>
@@ -1304,7 +1321,7 @@ summary.PM_valid <- function(object, probs = c(0.05, 0.5, 0.95), ...) {
 #' supply argmuents as a named list: `npde = (...)`. Available arguments
 #' are in the user manual for the [npde package](https://github.com/ecomets/npde30).
 #' @param tad `r template("tad")`
-#' @param outeq `r template("outeq")`
+#' @param outeq `r template("outeq")` Default (`NULL`) is the first output label.
 #' @param log `r template("log")`
 #' @param marker `r template("marker")`
 #' @param line A list of three elements `$upper`, `$mid`, and `$lower`,
@@ -1366,7 +1383,7 @@ summary.PM_valid <- function(object, probs = c(0.05, 0.5, 0.95), ...) {
 plot.PM_valid <- function(x,
                           type = "vpc",
                           tad = FALSE,
-                          outeq = 1,
+                          outeq = NULL,
                           line = TRUE,
                           marker = TRUE,
                           legend = FALSE,
@@ -1381,8 +1398,9 @@ plot.PM_valid <- function(x,
   simdata <- x$simdata$obs
 
 
-  if (outeq > max(opDF$outeq)) {
-    stop(paste("Your data do not contain", outeq, "output equations.\n"))
+  outeq <- pm_resolve_labels(outeq, opDF$outeq)
+  if (length(outeq) != 1) {
+    cli::cli_abort(c("x" = "Choose a single output label for {.arg outeq}."))
   }
 
   opDF <- opDF |> filter(outeq == !!outeq) # filter to outeq
@@ -1621,8 +1639,9 @@ plot.PM_valid <- function(x,
   if (type == "npde") {
     if (!tad) {
       if (is.null(x$npde)) stop("No npde object found.  Re-run $validate or make_valid.\n")
-      if (inherits(x$npde[[outeq]], "NpdeObject")) {
-        npdeArgs <- c(x = x$npde[[outeq]], npdeOpts)
+      npde_obj <- valid_npde_get(x$npde, outeq)
+      if (inherits(npde_obj, "NpdeObject")) {
+        npdeArgs <- c(x = npde_obj, npdeOpts)
         if (print) do.call(plot, npdeArgs)
         # do.call(npde:::plot.NpdeObject, npdeArgs)
         par(mfrow = c(1, 1))
@@ -1631,8 +1650,9 @@ plot.PM_valid <- function(x,
       }
     } else {
       if (is.null(x$npde_tad)) stop("No npde_tad object found.  Re-run $validate or make_valid with tad = T.\n")
-      if (inherits(x$npde_tad[[outeq]], "NpdeObject")) {
-        npdeArgs <- c(x = x$npde_tad[[outeq]], npdeOpts)
+      npde_tad_obj <- valid_npde_get(x$npde_tad, outeq)
+      if (inherits(npde_tad_obj, "NpdeObject")) {
+        npdeArgs <- c(x = npde_tad_obj, npdeOpts)
         do.call(plot, npdeArgs)
         # do.call(npde:::plot.NpdeObject, npdeArgs)
         par(mfrow = c(1, 1))
@@ -1662,7 +1682,9 @@ plot.PM_valid <- function(x,
 #' PMvalid object.
 #' @param icen Can be either \dQuote{median} for the predictions based on medians of the population parameter value
 #' distributions, or \dQuote{mean}.  Default is \dQuote{median}.
-#' @param outeq The number of the output equation to simulate/test.  Default is 1.
+#' @param outeq The output label to test, as in the model outputs and the data
+#' `outeq` column. Numbers are matched as labels, e.g. `1` matches `"1"`.
+#' Default (`NULL`) is the first output label.
 #' @param lower The lower quantile displayed for the observed and simulated profiles. Default is 0.025.
 #' @param upper The upper quantile displayed for the observed and simulated profiles. Default is 0.975.
 #' @param log Boolean operator to plot in semilog space.  The default is \code{FALSE}.
@@ -1689,20 +1711,21 @@ plot.PM_valid <- function(x,
 #' @seealso \code{\link{make_valid}}, \code{\link{plot}}, \code{\link{par}}, \code{\link{points}}
 #' @export
 
-plot.PMvalid <- function(x, type = "vpc", tad = FALSE, icen = "median", outeq = 1, lower = 0.025, upper = 0.975,
+plot.PMvalid <- function(x, type = "vpc", tad = FALSE, icen = "median", outeq = NULL, lower = 0.025, upper = 0.975,
                          log = FALSE, pch.obs = 1, col.obs = "black", cex.obs = 1, data_theme = "color", plot_theme = theme_grey(),
                          col.obs.ci = "blue", col.obs.med = "red", col.sim.ci = "dodgerblue", col.sim.med = "lightpink",
                          axis.x = NULL,
                          axis.y = NULL, ...) {
-  if (outeq > max(x$opDF$outeq)) {
-    stop(paste("Your data do not contain", outeq, "output equations.\n"))
+  outeq <- pm_resolve_labels(outeq, x$opDF$outeq)
+  if (length(outeq) != 1) {
+    stop("Choose a single output label for outeq.\n")
   }
   if (icen != "mean" & icen != "median") {
     stop(paste("Use \"mean\" or \"median\" for icen.\n", sep = ""))
   }
 
   x$opDF <- x$opDF[x$opDF$icen == icen & x$opDF$outeq == outeq, ] # filter to icen & outeq
-  x$simdata$obs <- x$simdata$obs[x$simdat$obs$outeq == outeq, ] # filter to outeq
+  x$simdata$obs <- x$simdata$obs[x$simdata$obs$outeq == outeq, ] # filter to outeq
 
   # select correct time
   if (!tad) {
@@ -1847,4 +1870,38 @@ plot.PMvalid <- function(x, type = "vpc", tad = FALSE, icen = "median", outeq = 
     p <- NULL
   }
   return(invisible(p))
+}
+
+
+# Output labels of a list of NPDE results. Results made with label-based
+# outputs are named by label; legacy objects stored them by position, so
+# positions are used as labels for those.
+valid_npde_labels <- function(lst) {
+  if (is.null(lst) || length(lst) == 0) {
+    return(character(0))
+  }
+  if (is.null(names(lst))) {
+    return(as.character(seq_along(lst)))
+  }
+  names(lst)
+}
+
+# Get the NPDE result for an output label from a label-named list, or by
+# position from a legacy unnamed list.
+valid_npde_get <- function(lst, label) {
+  label <- pm_label_col(label)
+  if (is.null(lst) || length(lst) == 0 || length(label) != 1 || is.na(label)) {
+    return(NULL)
+  }
+  if (is.null(names(lst))) {
+    idx <- suppressWarnings(as.integer(label))
+    if (is.na(idx) || idx < 1 || idx > length(lst)) {
+      return(NULL)
+    }
+    return(lst[[idx]])
+  }
+  if (!label %in% names(lst)) {
+    return(NULL)
+  }
+  lst[[label]]
 }

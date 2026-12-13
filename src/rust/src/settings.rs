@@ -122,9 +122,10 @@ pub(crate) fn settings(
                 )
             })?
             .to_string();
+        // Labels are matched exactly, including case: `CP` is not output `cp`.
         let outeq = outputs
             .iter()
-            .position(|output| output.eq_ignore_ascii_case(&label))
+            .find(|output| output.as_str() == label)
             .ok_or_else(|| {
                 anyhow!(
                     "error_models[{}].outeq is '{}', but the model declares outputs {:?}",
@@ -184,14 +185,11 @@ pub(crate) fn settings(
             }
             err => bail!("Invalid Error type: {}", err),
         };
-        // Add by dense output slot rather than by label: a label-keyed model is kept
-        // unbound by pharmsol, which leaves the collection pmcore iterates over empty,
-        // so gamma/lambda is never optimized nor written to cycles.csv.
-        ems = ems.add(outeq, model)?;
+        // Error models are keyed by output label, never by output slot.
+        ems = ems.add(outeq.as_str(), model)?;
     }
 
-    // Slots are only allocated up to the highest `outeq` seen, so a missing
-    // trailing error model would otherwise leave outputs silently unmodelled.
+    // Every declared output needs exactly one error model.
     if ems.len() != outputs.len() {
         bail!(
             "the model declares {} output equation{}, but error models cover only {}; \

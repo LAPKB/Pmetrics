@@ -63,3 +63,7 @@ src/rust/vendor
 
 # Old files
 Archived
+
+# testthat run artifacts
+tests/testthat/testthat-problems.rds
+tests/testthat/Rplots.pdf

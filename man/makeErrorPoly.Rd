@@ -8,7 +8,7 @@ makeErrorPoly(
   obs,
   sd,
   data,
-  outeq = 1,
+  outeq = NULL,
   col = "red",
   cex = 3,
   pch = "+",
@@ -25,11 +25,13 @@ makeErrorPoly(
 \item{sd}{A vector of standard deviations obtained from repeated measurements at each
 observation in \code{obs}}
 
-\item{data}{A Pmetrics data file.  From this, the maximum and mininimum observations will be retrieved.
+\item{data}{A Pmetrics data file or \link{PM_data} object.  From this, the maximum and mininimum observations will be retrieved.
 This is useful to ensure that calculated standard deviations are not negative
 at any observation in the dataset.  If not specified, the default is the maximum \emph{obs}.}
 
-\item{outeq}{The output equation in \emph{data}.  Default is 1.}
+\item{outeq}{The output label in \emph{data}, as in the data \code{outeq} column.
+Numbers are matched as labels, e.g. \code{1} matches \code{"1"}. Default (\code{NULL}) is
+the first output label.}
 
 \item{col}{Color of the data points. Default is red.}
 

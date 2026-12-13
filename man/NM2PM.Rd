@@ -41,11 +41,14 @@ to relative times, as does \code{NM2PM}.
 \item ADDL is supported in both formats.  However, if NONMEM files contain an SS flag, it will be
 incorporated as ADDL=-1 according to Pmetrics style.
 \item II is the same in both formats.
-\item INPUT in Pmetrics is similar to CMT in NONMEM for doses.
+\item INPUT in Pmetrics is similar to CMT in NONMEM for doses. The CMT value of each dose
+becomes its INPUT label.
 \item DV in NONMEM becomes OUT in Pmetrics.  Ensure that the units of OUT are consistent with the
 units of DOSE.
 \item OUTEQ In Pmetrics, this is roughly equivalent to CMT in NONMEM for observation events.
-The lowest CMT value for any observation becomes OUTEQ=1; the next lowest becomes OUTEQ=2, etc.
+The CMT value of each observation becomes its OUTEQ label. INPUT and OUTEQ are labels matched
+by exact name (never by position) to the inputs and outputs declared in the model, so a model
+for data with dosing CMT 1 and observation CMT 2 must declare input \code{1} and output \code{2}.
 \item SS Steady state dosing is incorporated into Pmetrics as ADDL=-1.
 \item MDV Missing DV in NONMEM become OUT=-99 in Pmetrics.
 \item Covariates These are copied from NONMEM to Pmetrics.  Note that Pmetrics does not allow

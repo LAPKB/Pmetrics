@@ -128,6 +128,28 @@ testthat::test_that("PM_model$new flags reserved names and dynamic ODE indices",
   expect_s3_class(reserved, "PM_model")
   expect_true(is.null(reserved$binary_path))
 
+  # pharmsol 0.31 reserves its new built-in functions (logit, sigmoid, ...).
+  for (name in c("logit", "sigmoid", "tanh", "ifelse", "effect50")) {
+    pri <- list(ke = ab(0.1, 1))
+    pri[[name]] <- ab(1, 2)
+    msgs <- testthat::capture_messages(
+      bad <- PM_model$new(
+        pri = pri,
+        eqn = function() {
+          dx[1] <- -ke * x[1]
+        },
+        out = function() {
+          y[1] <- x[1]
+        },
+        err = list(additive(1, c(0.1, 0, 0, 0))),
+        compile = FALSE
+      )
+    )
+    expect_true(any(grepl(name, msgs, fixed = TRUE)))
+    expect_s3_class(bad, "PM_model")
+    expect_true(is.null(bad$binary_path))
+  }
+
   dynamic_index <- PM_model$new(
     pri = list(
       ke = ab(0.1, 1),
@@ -196,10 +218,17 @@ testthat::test_that("PM_model$fit preflight checks prevent malformed runs", {
   infusion_data <- make_infusion_data()
 
   mod_missing_bolus <- make_minimal_ode_model(with_bolus = FALSE, with_infusion = TRUE)
-  expect_null(mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE))
+  # A dose whose route kind the model lacks is an error naming the input.
+  expect_error(
+    mod_missing_bolus$fit(data = bolus_data, cycles = 1, quiet = TRUE),
+    "given as a bolus"
+  )
 
   mod_missing_infusion <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = FALSE)
-  expect_null(mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE))
+  expect_error(
+    mod_missing_infusion$fit(data = infusion_data, cycles = 1, quiet = TRUE),
+    "given as an infusion"
+  )
 
   mod_missing_cov <- make_minimal_ode_model(with_bolus = TRUE, with_infusion = TRUE, with_cov = TRUE)
   expect_null(mod_missing_cov$fit(data = bolus_data, cycles = 1, quiet = TRUE))
