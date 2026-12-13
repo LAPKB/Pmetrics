@@ -109,3 +109,30 @@ testthat::test_that("a 3.2 simulation maps stored compartment positions to state
   testthat::expect_identical(unique(loaded$data$amt$comp), "central")
   testthat::expect_identical(unique(PM_upgrade(old)$data$amt$comp), "central")
 })
+
+testthat::test_that("PM_upgrade rebuilds standalone models and labels cycle outputs", {
+  model <- PM_upgrade(legacy_fixture("r_model.rds"), warn = FALSE)
+  testthat::expect_identical(unique(model$sim(current_data(), theta)$outeq), "1")
+  cycle <- NPex$cycle$data
+  cycle$gamlam$outeq <- as.numeric(cycle$gamlam$outeq)
+  testthat::expect_type(PM_upgrade(cycle)$gamlam$outeq, "character")
+})
+
+testthat::test_that("PM_load restores output-specific errors without CSV files", {
+  run <- list(data = NPex$data, op = NPex$op$clone(deep = TRUE), model = PM_model$new(
+    pri = list(k = ab(0.01, 2)), eqn = function() dx[1] <- rateiv[1] - k * x[1],
+    out = function() {
+      y[1] <- x[1]
+      y[2] <- 2 * x[1]
+    },
+    err = list(additive(1, c(2, 0, 0, 0), outeq = 2), additive(1, c(1, 0, 0, 0))),
+    quiet = TRUE
+  ))
+  run$op$data$outeq <- run$op$outeq <- rep_len(c(1, 2), length(run$op$obs))
+  path <- withr::local_tempdir()
+  save(run, file = file.path(path, "PMout.Rdata"))
+  op <- PM_load(path = path)$op
+  testthat::expect_equal(op$obsSD, run$op$outeq)
+  testthat::expect_equal(op$data$wd, op$d / op$obsSD)
+  testthat::expect_equal(op$data$wds, op$wd^2)
+})

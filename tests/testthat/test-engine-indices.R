@@ -58,3 +58,14 @@ test_that("Label helpers keep labels as names", {
   expect_identical(pm_resolve_labels(1, c("1", "cp")), "1")
   expect_error(pm_resolve_labels("01", c("1", "cp")), "not present")
 })
+
+testthat::test_that("validation matches predictions by subject, bin and output", {
+  obs <- data.frame(id = c(1, 1, 2, 1, 1), timeBinMedian = c(1, 1, 1, median(c(0.1, 0.2)), 1),
+                    outeq = c("ce", "cp", "cp", "cp", "cp"))
+  sim <- data.frame(id = c("1", "1", "1", "2", "1"), time = c(1, 1, 0.15, 1, 1),
+                    outeq = c("cp", "ce", "cp", "cp", "cp"), out = c(8, 16, 5, 7, 8))
+  testthat::expect_equal(valid_bin_predictions(obs, sim), c(16, 8, 7, 5, 8))
+  testthat::expect_error(valid_bin_predictions(obs, sim[-2, ]), "Missing prediction")
+  sim$out[5] <- 9
+  testthat::expect_error(valid_bin_predictions(obs, sim))
+})

@@ -392,6 +392,23 @@ PM_load <- function(run, path = ".", file = "PMout.Rdata") {
     result <- output2List(Out = get(load(found)))
     rebuild <- PM_result$new(result, path = dirname(found), quiet = TRUE)
 
+    # Older runs used the first output's polynomial for all observations.
+    if (is.numeric(result$op$outeq) && length(unique(result$op$outeq)) > 1 &&
+        !all(file.exists(file.path(dirname(found), c("pred.csv", "settings.json"))))) {
+      op <- rebuild$op
+      err <- rebuild$model$model_list$err
+      idx <- match(op$outeq, pm_err_labels(err))
+      coeff <- lapply(err, function(e) e$coeff)
+      if (anyNA(idx) || any(lengths(coeff) != 4L)) {
+        cli::cli_warn("Could not verify the saved observation errors for all outputs.")
+      } else {
+        coeff <- do.call(rbind, coeff)
+        op$data$obsSD <- op$obsSD <- rowSums(coeff[idx, , drop = FALSE] * outer(op$obs, 0:3, "^"))
+        op$data$wd <- op$wd <- op$d / op$obsSD
+        op$data$wds <- op$wds <- op$wd^2
+      }
+    }
+
     # Ensure the rebuilt model carries its pharmsol DSL source so it can be
     # re-simulated without recompilation. Older results may not have stored it.
     if (inherits(rebuild$model, "PM_model") && is.null(rebuild$model$dsl)) {
