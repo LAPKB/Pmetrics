@@ -356,7 +356,7 @@ PM_opt <- R6::R6Class(
           if (nrow(points) == 0) {
             cli::cli_abort(c("x" = "Subject {.val {this_id}} has no posterior support points in {.arg poppar}."))
           }
-          do.call(PM_sim$new, c(
+          sim <- do.call(PM_sim$new, c(
             list(
               poppar = as.data.frame(points), model = model,
               data = PM_data$new(template |> filter(id == this_id), quiet = TRUE),
@@ -364,6 +364,12 @@ PM_opt <- R6::R6Class(
             ),
             sim_args
           ))$data
+          # keep which subject each parameter set belongs to, so the
+          # simulation can be reused as poppar
+          sim$parValues <- sim$parValues |>
+            dplyr::select(-dplyr::any_of("id")) |>
+            dplyr::mutate(id = this_id, .before = 1)
+          sim
         })
         simdata <- list(data = list(
           obs = purrr::map(sims, \(s) s$obs) |> dplyr::bind_rows(),

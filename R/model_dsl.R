@@ -2013,8 +2013,7 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
   }
   param_aliases <- param_aliases[!names(param_aliases) %in% declared]
   if (length(param_aliases) > 0) {
-    alias_lines <- paste0(names(param_aliases), " = ", unname(param_aliases))
-    derived <- dsl_c(derived, dsl_lines(alias_lines))
+    derived <- dsl_insert_aliases(derived, param_aliases)
   }
 
   # Determine the number of compartments the structure requires.
@@ -2054,6 +2053,41 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
 }
 
 # Number of states (compartments) for a DSL analytical structure.
+# Insert `alias = source` lines into the derived values, each one right after
+# the top-level statement that last assigns its source (or first, when the
+# source is a parameter), so the alias follows what it reads and precedes the
+# statements that read it. `aliases` is named by alias, valued by source.
+dsl_insert_aliases <- function(derived, aliases) {
+  text <- dsl_text(derived)
+  src <- dsl_src(derived)
+  count <- function(pattern) lengths(regmatches(text, gregexpr(pattern, text)))
+  depth_after <- cumsum(count("\\{") - count("\\}"))
+  assigned <- ifelse(
+    grepl("^\\s*[A-Za-z_][A-Za-z0-9_.]*\\s*=[^=]", text),
+    sub("^\\s*([A-Za-z_][A-Za-z0-9_.]*)\\s*=.*$", "\\1", text),
+    NA_character_
+  )
+  position <- vapply(unname(aliases), function(source) {
+    i <- max(c(0L, which(assigned == source)))
+    # finish the enclosing block, so an alias never lands inside an `if`
+    while (i > 0L && i < length(text) && depth_after[i] != 0L) i <- i + 1L
+    i
+  }, integer(1))
+  alias_lines <- paste0(names(aliases), " = ", unname(aliases))
+  out_text <- character(0)
+  out_src <- character(0)
+  for (i in 0:length(text)) {
+    if (i > 0L) {
+      out_text <- c(out_text, text[i])
+      out_src <- c(out_src, src[i])
+    }
+    here <- alias_lines[position == i]
+    out_text <- c(out_text, here)
+    out_src <- c(out_src, rep(NA_character_, length(here)))
+  }
+  dsl_lines(out_text, out_src)
+}
+
 dsl_analytical_state_count <- function(structure) {
   dplyr::case_when(
     stringr::str_starts(structure, "one_compartment") ~ 1L + as.integer(stringr::str_detect(structure, "absorption")),

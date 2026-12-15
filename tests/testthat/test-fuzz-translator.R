@@ -132,6 +132,20 @@ test_that("IV templates accept an IV bolus into the central compartment", {
   expect_equal(out[1], 10 * exp(-0.3), tolerance = 1e-4)
 })
 
+test_that("template aliases come after their sources and before the values that read them", {
+  m <- PM_model$new(
+    pri = list(ke = ab(0, 1), k12 = ab(0, 1), k21 = ab(0, 1), v = ab(1, 10)),
+    sec = function() ratio <- kcp / kpc,
+    eqn = function() {
+      two_comp_iv
+    },
+    out = function() y[1] <- x[1] / v * ratio,
+    err = err1(), quiet = TRUE
+  )
+  lines <- strsplit(m$dsl, "\n")[[1]]
+  expect_lt(grep("^kcp = k12", lines), grep("^ratio = ", lines))
+})
+
 test_that("analytical models keep the ini block", {
   pri <- list(ke = ab(0, 1), v = ab(1, 100), a0 = ab(0, 100))
   an <- PM_model$new(

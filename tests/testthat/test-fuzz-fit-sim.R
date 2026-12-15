@@ -428,6 +428,15 @@ test_that("from_dsl treats unannotated covariates as interpolated", {
   expect_equal(unname(m$arg_list$cov[c("wt", "crcl")]), c(1L, 0L))
 })
 
+test_that("the model, not the data, decides which covariates are carried forward", {
+  mark <- getFromNamespace("pm_mark_locf_covariates_csv", "Pmetrics")
+  path <- withr::local_tempfile(fileext = ".csv")
+  writeLines(c("id,time,crcl!,wt,other!", "1,0,100,70,1"), path)
+  mark(path, list(covariates = c("crcl", "wt"), covariate_interpolation = c("linear", "locf")))
+  # crcl is interpolated by the model, wt carried forward; other is not a model covariate
+  expect_equal(readLines(path)[1], "id,time,crcl,wt!,other!")
+})
+
 test_that("map() accepts a PM_result prior", {
   m <- r_model_1cmt()
   expect_no_error(tryCatch(
