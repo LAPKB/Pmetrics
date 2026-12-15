@@ -154,6 +154,19 @@ test_that("analytical templates check their required parameters (33)", {
   expect_equal(mod$model_list$type, "Analytical")
 })
 
+test_that("a template parameter used only by the library's default output is not required", {
+  m <- PM_model$new(
+    pri = list(ke = ab(0.01, 1)),
+    eqn = function() {
+      one_comp_iv
+    },
+    out = function() y[1] <- x[1],
+    err = list(additive(1, c(0.1, 0, 0, 0))),
+    compile = FALSE
+  )
+  expect_s3_class(m, "PM_model")
+})
+
 test_that("from_dsl rejects err names that conflict with an explicit outeq (44)", {
   dsl <- "name = a\nkind = ode\nparams = ke, v\nstates = central\noutputs = cp, 2\ndx(central) = bolus(1) - ke * central\nout(cp) = central / v\nout(2) = central\n"
   expect_error(

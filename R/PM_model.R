@@ -685,8 +685,13 @@ PM_model <- R6::R6Class(
       covariates <- tolower(names(self$arg_list$cov))
       ## check to make sure required parameters present if Analytical
       if (type == "Analytical") {
-        # look in pri, sec, eqn, lag, fa, ini, out blocks for required parameters
-        required_parameters <- tolower(names(model_template$arg_list$pri))
+        # look in pri, sec, eqn, lag, fa, ini, out blocks for required parameters;
+        # only those the template's equations use are required (a volume used
+        # only by the library's default output is not)
+        required_parameters <- intersect(
+          tolower(names(model_template$arg_list$pri)),
+          tolower(all.names(body(model_template$arg_list$eqn)))
+        )
         pri_list <- map_lgl(required_parameters, \(x){
           if (x %in% parameters) {
             return(TRUE)

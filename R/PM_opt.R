@@ -223,16 +223,16 @@ PM_opt <- R6::R6Class(
 
       # simulated parameter values become equally weighted support points;
       # weights are per subject when the simulation used posteriors
+      # (or keep the probabilities a posterior simulation stored with them)
       equal_weight_points <- function(parValues) {
         pp <- parValues |> select(-dplyr::any_of("nsim"))
-        if ("id" %in% names(pp)) {
-          pp |>
-            group_by(id) |>
-            mutate(prob = 1 / n()) |>
-            ungroup()
+        if ("id" %in% names(pp)) pp <- pp |> group_by(id)
+        pp <- if ("prob" %in% names(pp)) {
+          pp |> mutate(prob = prob / sum(prob))
         } else {
           pp |> mutate(prob = 1 / n())
         }
+        pp |> ungroup()
       }
 
       # determine what kind of object poppar is
@@ -350,9 +350,8 @@ PM_opt <- R6::R6Class(
         par_names <- setdiff(names(popPoints), c("id", "point", "prob"))
         sim_args <- arglist[setdiff(names(arglist), c("usePost", "include", "exclude", "nsim"))]
         sims <- purrr::map(unique(template$id), \(this_id) {
-          points <- popPoints |>
-            filter(as.character(id) == as.character(this_id)) |>
-            select(all_of(par_names))
+          subject_points <- popPoints |> filter(as.character(id) == as.character(this_id))
+          points <- subject_points |> select(all_of(par_names))
           if (nrow(points) == 0) {
             cli::cli_abort(c("x" = "Subject {.val {this_id}} has no posterior support points in {.arg poppar}."))
           }
@@ -364,11 +363,12 @@ PM_opt <- R6::R6Class(
             ),
             sim_args
           ))$data
-          # keep which subject each parameter set belongs to, so the
-          # simulation can be reused as poppar
+          # keep which subject each parameter set belongs to, and its
+          # posterior probability, so the simulation can be reused as poppar
           sim$parValues <- sim$parValues |>
-            dplyr::select(-dplyr::any_of("id")) |>
-            dplyr::mutate(id = this_id, .before = 1)
+            dplyr::select(-dplyr::any_of(c("id", "prob"))) |>
+            dplyr::mutate(id = this_id, .before = 1) |>
+            dplyr::mutate(prob = subject_points$prob)
           sim
         })
         simdata <- list(data = list(

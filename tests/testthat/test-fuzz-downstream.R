@@ -315,7 +315,9 @@ test_that("PM_opt with usePost = TRUE gives individual sampling times", {
   # the simulation keeps each subject's parameter sets, so it can be reused
   expect_setequal(as.character(unique(o$simdata$data$parValues$id)), c("1", "2"))
   again <- quietly(PM_opt$new(o$simdata, nsamp = 1))
-  expect_true(is.finite(again$bayesRisk))
+  # with the posterior probabilities kept, reuse gives the same answer
+  expect_equal(again$bayesRisk, o$bayesRisk)
+  expect_equal(again$sampleTime, o$sampleTime)
   expect_error(
     PM_opt$new(NPex, usePost = TRUE, include = 1:2, nsamp = 1, weight = list(auc = 1)),
     "Unable to calculate"
