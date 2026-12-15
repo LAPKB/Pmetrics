@@ -13,9 +13,40 @@ alt_mod_lib_names <- function() {
   return(alt_map)
 }
 
+# The top-level statements of a model block function. A brace-less body such as
+# `function() one_comp_iv` is a single statement.
+fun_statements <- function(fun) {
+  if (!is.function(fun)) {
+    return(list())
+  }
+  b <- body(fun)
+  if (is.call(b) && identical(b[[1]], as.name("{"))) {
+    as.list(b)[-1]
+  } else if (is.null(b)) {
+    list()
+  } else {
+    list(b)
+  }
+}
+
+# Bare names in `fun` that match a library template only when case is ignored,
+# e.g. `ONE_COMP_BOLUS`. Returns the lower-case template name, or NA.
+find_case_mismatched_template <- function(fun) {
+  all_names <- c(mod_lib_names(), alt_mod_lib_names()$alt)
+  for (x in fun_statements(fun)) {
+    if (is.name(x)) {
+      nm <- as.character(x)
+      if (!nm %in% all_names && tolower(nm) %in% all_names) {
+        return(tolower(nm))
+      }
+    }
+  }
+  NA_character_
+}
+
 # returns model definition from mod_list based on detected template name, 0 if none, and -1 if more than one
 get_found_model <- function(fun) {
-  eqns <- as.list(body(fun)[-1])
+  eqns <- fun_statements(fun)
   expr_to_char <- \(x) paste(deparse(x, width.cutoff = 500L), collapse = "\n")
 
   primary_names <- mod_lib_names()
@@ -53,6 +84,8 @@ get_found_model <- function(fun) {
       found_model <- 0
     } else {
       found_model$name <- found_model_name
+      # parameters the template needs, as named in its `pri`
+      found_model$parameters <- names(found_model$arg_list$pri)
     }
   } else {
     found_model <- 0

@@ -158,7 +158,9 @@ step value.  Outputs for times specified in the template file will also be simul
 To simulate outputs \emph{only} at the output times in the template data (i.e. EVID=0 events), use \code{predInt = 0}.
 Note that the maximum number of predictions total is 594, so the interval must be sufficiently large to accommodate this for a given
 number of output equations and total time to simulate over.  If \code{predInt} is set so that this cap is exceeded, predictions will be truncated.}
-      \item{\code{mmInt}}{Specify the time intervals from which MMopt times can be selected.
+      \item{\code{mmInt}}{Specify the time intervals from which MMopt times can be selected,
+either as a list of start/stop vectors, e.g. \code{list(c(0, 4), c(8, 12))}, or as a
+plain vector of start/stop pairs, e.g. \code{c(0, 4, 8, 12)}.
 These should only include simulated times specified by \code{predInt}.}
       \item{\code{algorithm}}{Optimal sampling algorithm. Currently not modifiable and
 the only option is "mm".}
@@ -173,7 +175,9 @@ You can also pass \code{include} and \code{exclude} to limit the subjects used i
 \code{data}. This will work whether \code{usePost} is \code{TRUE} or \code{FALSE}.
 Note that the following arguments to \link{PM_sim}$new cannot be modified.
 \itemize{
-\item \code{nsim} is zero
+\item \code{nsim} is zero, except when \code{poppar} is a list of weights, means and
+covariance. Then \code{nsim} parameter sets are drawn from that prior and
+each is given equal probability; \code{nsim} defaults to 100 and can be passed here.
 \item \code{outname} is "MMsim"
 \item \code{combine} is \code{TRUE}
 }}

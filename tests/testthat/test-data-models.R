@@ -97,7 +97,7 @@ test_that("Analytical models allow multi-line secondary conditionals", {
       }
     },
     eqn = function() {
-      two_comp_bolus
+      one_comp_bolus
     },
     lag = function() {
       lag[1] <- 0

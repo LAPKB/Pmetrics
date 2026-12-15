@@ -88,7 +88,7 @@ testthat::test_that("simulations report compartments by label", {
 })
 
 testthat::test_that("a compartment name must not reuse a variable or reserved name", {
-  msgs <- testthat::capture_messages(bad <- PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ka = ab(0.1, 2), ke = ab(0.01, 1)),
     eqn = function() {
       dx[ka] <- -ke * x[ka] + b[1]
@@ -96,11 +96,10 @@ testthat::test_that("a compartment name must not reuse a variable or reserved na
     out = function() y[1] <- x[ka],
     err = list(proportional(2, c(0.1, 0.1, 0, 0))),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("Compartment x[ka] has the same name as a parameter", msgs, fixed = TRUE)))
+  ), "Compartment x[ka] has the same name as a parameter", fixed = TRUE)
 
   # `x[x2]` would render as the same DSL state as `x[2]`.
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0.01, 1)),
     eqn = function() {
       dx[2] <- -ke * x[2] + b[1]
@@ -109,17 +108,15 @@ testthat::test_that("a compartment name must not reuse a variable or reserved na
     out = function() y[1] <- x[2],
     err = list(proportional(2, c(0.1, 0.1, 0, 0))),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("x2", msgs)))
+  ), "x2")
 
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0.01, 1)),
     eqn = function() dx[time] <- -ke * x[time] + b[1],
     out = function() y[1] <- x[time],
     err = list(proportional(2, c(0.1, 0.1, 0, 0))),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("time", msgs)))
+  ), "time")
 })
 
 testthat::test_that("analytical models reject named compartments", {
@@ -180,14 +177,13 @@ testthat::test_that("compartment names keep their case in the diagram", {
 })
 
 testthat::test_that("DSL keywords cannot name a compartment", {
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0.01, 1)),
     eqn = function() dx[init] <- -ke * x[init] + b[1],
     out = function() y[1] <- x[init],
     err = list(proportional(2, c(0.1, 0.1, 0, 0))),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("init", msgs)))
+  ), "init")
 })
 
 testthat::test_that("an invalid compartment name gets a clear message", {

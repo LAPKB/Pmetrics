@@ -12,6 +12,7 @@
   group = NULL,
   statistics = c("mean", "sd", "median", "min", "max"),
   digits = getPMoptions("digits"),
+  outeq = NULL,
   ...
 )
 }
@@ -39,6 +40,9 @@ Default is  \code{c("mean", "sd", "median", "min", "max")}, but
 can be any subset of these and can also include specific quantiles, e.g. \code{c(25, "median", 75)}.}
 
 \item{digits}{Integer, used for number of digits to print. Default is value set with \code{setPMoptions()}.}
+
+\item{outeq}{Optional output equation(s) to summarize when \code{field = "obs"},
+e.g. \code{outeq = 1}. Default (\code{NULL}) keeps all outputs.}
 
 \item{...}{Not used.}
 }

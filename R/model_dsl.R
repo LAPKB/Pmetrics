@@ -341,6 +341,20 @@ dsl_round_helpers <- function(ctx, code, digits) {
   dsl_hoist_code(ctx, sprintf("(%s / 10.0^%d.0)", rounded, digits))
 }
 
+# Format a non-integer double so it reads back as exactly the same value. R's
+# default printing keeps 15 significant digits, which changes long literals
+# (1.0000000000000002 would become 1).
+dsl_format_number <- function(val) {
+  s <- format(val, digits = 15)
+  if (as.numeric(s) != val) {
+    s <- sprintf("%.17g", val)
+  }
+  if (!grepl("[.eE]", s)) {
+    s <- paste0(s, ".0")
+  }
+  s
+}
+
 # Put named arguments in R's order and drop the names, so `ifelse(c, no = a,
 # yes = b)` and `log(base = 2, x = 8)` mean what they mean in R. Calls whose
 # arguments the translator reads by position would otherwise be silently
@@ -447,7 +461,7 @@ expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
     if (is.finite(val) && val == floor(val) && abs(val) <= .Machine$integer.max) {
       return(sprintf("%d.0", as.integer(val)))
     }
-    return(as.character(val))
+    return(dsl_format_number(val))
   }
   # R's logical constants map to the DSL's boolean literals, which are valid in
   # conditions. They are not numbers, so the DSL rejects them as values.
@@ -461,7 +475,13 @@ expr_to_dsl <- function(expr, ctx = NULL, allow_if = TRUE) {
     return(if (expr) "true" else "false")
   }
   if (is.symbol(expr)) {
-    return(tolower(as.character(expr)))
+    name <- tolower(as.character(expr))
+    # R's constant `pi` has no DSL counterpart; emit its value unless the model
+    # declares a name of its own that would shadow it.
+    if (identical(name, "pi") && (is.null(ctx) || !"pi" %in% ctx$used)) {
+      return(dsl_format_number(pi))
+    }
+    return(name)
   }
   if (!is.call(expr)) {
     dsl_unsupported(expr, "This token cannot be used in a model expression:")
@@ -746,7 +766,8 @@ dsl_route_of <- function(expr) {
   NULL
 }
 
-# Recognize one exact linear route product, with the route on either side.
+# Recognize one exact linear route product, with the route on either side, or a
+# route divided by a scale (`R[1] / 2` is `R[1] * (1 / 2)`).
 dsl_scaled_route_of <- function(expr) {
   # A dose times or divided by scales: `f * b[1] / v`, `(b[1] * 2) / v`. The
   # dose must appear exactly once, in a numerator; the scales multiply.
@@ -850,6 +871,82 @@ dsl_assigned_names <- function(fun) {
   }
   walk(body(fun))
   unique(found)
+}
+
+# Plain variables (not x[], y[], ...) that a block assigns, spelled as written.
+dsl_scalar_names <- function(fun) {
+  if (is.null(fun) || !is.function(fun)) {
+    return(character(0))
+  }
+  found <- character(0)
+  walk <- function(expr) {
+    if (is.call(expr)) {
+      if (dsl_is_assign(expr) && is.symbol(expr[[2]])) {
+        found <<- c(found, as.character(expr[[2]]))
+      }
+      lapply(as.list(expr), walk)
+    }
+    invisible(NULL)
+  }
+  walk(body(fun))
+  unique(found)
+}
+
+# The generated model has one namespace: every block's plain assignments become
+# derived values evaluated together, and names are lower-cased. Reject models
+# whose meaning would change because of that, instead of merging names silently.
+dsl_check_names <- function(arg_list) {
+  blocks <- c(
+    sec = "sec", eqn = "eqn", out = "out", ini = "ini", lag = "lag", fa = "fa"
+  )
+  assigned <- lapply(names(blocks), function(b) dsl_scalar_names(arg_list[[b]]))
+  names(assigned) <- names(blocks)
+  owner <- data.frame(
+    name = unlist(assigned, use.names = FALSE),
+    block = rep(names(assigned), lengths(assigned)),
+    stringsAsFactors = FALSE
+  )
+  owner$key <- tolower(owner$name)
+
+  # A name assigned in two blocks would be evaluated once, globally, and the
+  # last assignment would silently win in every block.
+  for (key in unique(owner$key)) {
+    in_blocks <- unique(owner$block[owner$key == key])
+    if (length(in_blocks) > 1) {
+      shown <- owner$name[owner$key == key][1]
+      cli::cli_abort(c(
+        "x" = "{.var {shown}} is assigned in more than one block: {.code {in_blocks}}.",
+        "i" = "All blocks share one set of variables, so one assignment would silently replace the other everywhere.",
+        "i" = "Compute it once in {.code sec}, or use a different name in each block."
+      ), call = NULL)
+    }
+  }
+
+  # Names are case-insensitive in R-defined models, so spellings that differ
+  # only by case would become one variable.
+  declared <- unique(c(names(arg_list$pri), names(arg_list$cov), owner$name))
+  declared <- declared[!is.na(declared) & nzchar(declared)]
+  groups <- split(declared, tolower(declared))
+  clash <- Filter(function(g) length(g) > 1, groups)
+  if (length(clash) > 0) {
+    first <- clash[[1]]
+    cli::cli_abort(c(
+      "x" = "Names that differ only by case are the same variable in a model: {.var {first}}.",
+      "i" = "Rename one of them."
+    ), call = NULL)
+  }
+
+  # An upper-case spelling of a reserved name (for example `T`, which would
+  # become time `t`) would silently change meaning.
+  reserved <- c("t", "x", "dx", "y", "b", "r", "bolus", "rateiv", "lag", "fa", dsl_language_words())
+  bad <- declared[tolower(declared) %in% reserved & declared != tolower(declared)]
+  if (length(bad) > 0) {
+    cli::cli_abort(c(
+      "x" = "{.var {bad}} would become the reserved name {.var {tolower(bad)}} in the model.",
+      "i" = "Names are not case-sensitive in a model; choose a different name."
+    ), call = NULL)
+  }
+  invisible(TRUE)
 }
 
 # Build a DSL expression string from a list of signed terms.
@@ -1677,6 +1774,15 @@ dsl_render <- function(model) {
   }
 
   type <- model_list$type
+  # pharmsol's three-compartment clearance structure with absorption names its
+  # parameters so that they clash with the template's own (`v2` is the central
+  # volume in the template but a peripheral volume in the structure), so this
+  # one template is rendered from its differential equations instead.
+  if (type == "Analytical" && identical(model_list$name, "three_comp_bolus_cl")) {
+    arg_list$eqn <- get_found_model(arg_list$eqn)$arg_list$eqn
+    type <- "ODE"
+  }
+  dsl_check_names(arg_list)
   parameters <- tolower(names(arg_list$pri))
   covariate_names <- tolower(names(arg_list$cov))
 
@@ -1759,10 +1865,12 @@ dsl_render <- function(model) {
   }
 
   lag_lines <- dsl_lines()
+  lag_values <- NULL
   if (!is.null(arg_list$lag)) {
     lag <- dsl_route_property_block(arg_list$lag, "lag", ctx)
     derived <- dsl_c(derived, lag$derived)
     lag_lines <- lag$lines
+    lag_values <- lag$values
   }
 
   # lag and fa apply to bolus doses only, so each must name a bolus input.
@@ -1844,6 +1952,13 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
   out <- dsl_out_block(arg_list$out, ctx, prior = dsl_assigned_names(arg_list$sec))
   derived <- dsl_c(derived, out$derived)
 
+  init_lines <- dsl_lines()
+  if (!is.null(arg_list$ini)) {
+    ini <- dsl_ini_block(arg_list$ini, ctx)
+    derived <- dsl_c(derived, ini$derived)
+    init_lines <- ini$lines
+  }
+
   has_absorption <- stringr::str_detect(structure, "absorption")
   if (!has_absorption && (!is.null(arg_list$lag) || !is.null(arg_list$fa))) {
     cli::cli_abort("The `lag` and `fa` blocks can only be used with analytical bolus models.")
@@ -1878,10 +1993,27 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
   # `kcp`, `kpc`, `vc`). The Pmetrics model-library templates use their own
   # parameter names, so emit derived aliases mapping the library names to the
   # names the structure expects.
+  # The aliases follow the model's own derived values, which may define the
+  # library names they refer to (for example `k12 <- q / v` in `sec`). A name
+  # the model already declares itself needs no alias.
   param_aliases <- dsl_analytical_param_map(structure)
+  declared <- c(parameters, unlist(lapply(
+    list(arg_list$sec, arg_list$out, arg_list$ini, arg_list$lag, arg_list$fa),
+    dsl_assigned_names
+  )))
+  # A model that declares a structure name while also declaring the library name
+  # it stands for has two candidates for one rate or volume (for example `kcp`
+  # in `out` and `k12` in `pri`); refuse rather than pick one silently.
+  clash <- names(param_aliases) %in% declared & unname(param_aliases) %in% declared
+  if (any(clash)) {
+    cli::cli_abort(c(
+      "x" = "The {.val {tem_name}} template uses {.code {unname(param_aliases)[clash]}}, which the analytical solver names {.code {names(param_aliases)[clash]}}; the model declares both.",
+      "i" = "Rename {.code {names(param_aliases)[clash]}} in the model."
+    ))
+  }
+  param_aliases <- param_aliases[!names(param_aliases) %in% declared]
   if (length(param_aliases) > 0) {
-    alias_lines <- paste0(names(param_aliases), " = ", unname(param_aliases))
-    derived <- dsl_c(dsl_lines(alias_lines), derived)
+    derived <- dsl_insert_aliases(derived, param_aliases)
   }
 
   # Determine the number of compartments the structure requires.
@@ -1889,13 +2021,14 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
   states <- paste0("x", seq_len(n_states))
   outputs <- out_block_labels(arg_list$out)
 
-  # Declare the dose route. Absorption ("bolus") templates receive a bolus into
-  # the depot (x1); IV templates receive an infusion into the central
-  # compartment (x1).
+  # Declare the dose routes, as the library templates document them.
+  # Absorption ("bolus") templates take a bolus into the depot (x1) and an
+  # infusion into the central compartment (x2). IV templates take an infusion,
+  # or an IV bolus, into the central compartment (x1).
   route_line <- if (has_absorption) {
-    "bolus(1) -> x1"
+    c("bolus(1) -> x1", "infusion(1) -> x2")
   } else {
-    "infusion(1) -> x1"
+    c("bolus(1) -> x1", "infusion(1) -> x1")
   }
 
   body <- dsl_c(
@@ -1911,6 +2044,8 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
     lag_lines,
     fa_lines,
     if (length(dsl_text(lag_lines)) > 0 || length(dsl_text(fa_lines)) > 0) dsl_lines("") else NULL,
+    init_lines,
+    if (length(dsl_text(init_lines)) > 0) dsl_lines("") else NULL,
     out$out
   )
 
@@ -1918,6 +2053,41 @@ dsl_analytical <- function(model, header, derived, parameters, ctx) {
 }
 
 # Number of states (compartments) for a DSL analytical structure.
+# Insert `alias = source` lines into the derived values, each one right after
+# the top-level statement that last assigns its source (or first, when the
+# source is a parameter), so the alias follows what it reads and precedes the
+# statements that read it. `aliases` is named by alias, valued by source.
+dsl_insert_aliases <- function(derived, aliases) {
+  text <- dsl_text(derived)
+  src <- dsl_src(derived)
+  count <- function(pattern) lengths(regmatches(text, gregexpr(pattern, text)))
+  depth_after <- cumsum(count("\\{") - count("\\}"))
+  assigned <- ifelse(
+    grepl("^\\s*[A-Za-z_][A-Za-z0-9_.]*\\s*=[^=]", text),
+    sub("^\\s*([A-Za-z_][A-Za-z0-9_.]*)\\s*=.*$", "\\1", text),
+    NA_character_
+  )
+  position <- vapply(unname(aliases), function(source) {
+    i <- max(c(0L, which(assigned == source)))
+    # finish the enclosing block, so an alias never lands inside an `if`
+    while (i > 0L && i < length(text) && depth_after[i] != 0L) i <- i + 1L
+    i
+  }, integer(1))
+  alias_lines <- paste0(names(aliases), " = ", unname(aliases))
+  out_text <- character(0)
+  out_src <- character(0)
+  for (i in 0:length(text)) {
+    if (i > 0L) {
+      out_text <- c(out_text, text[i])
+      out_src <- c(out_src, src[i])
+    }
+    here <- alias_lines[position == i]
+    out_text <- c(out_text, here)
+    out_src <- c(out_src, rep(NA_character_, length(here)))
+  }
+  dsl_lines(out_text, out_src)
+}
+
 dsl_analytical_state_count <- function(structure) {
   dplyr::case_when(
     stringr::str_starts(structure, "one_compartment") ~ 1L + as.integer(stringr::str_detect(structure, "absorption")),
@@ -1941,14 +2111,10 @@ model_route_inputs <- function(model) {
     ))
   }
   if (identical(ml$type, "Analytical")) {
-    # Analytical templates take one dose input, "1": a bolus into the depot
-    # for absorption templates, an infusion for IV templates.
-    structure <- dsl_analytical_structure(ml$name)
-    absorption <- !is.na(structure) && grepl("absorption", structure)
-    return(list(
-      bolus = if (absorption) "1" else character(0),
-      infusion = if (absorption) character(0) else "1"
-    ))
+    # Analytical templates take one dose input, "1", as a bolus or an
+    # infusion: into the depot and the central compartment for absorption
+    # templates, into the central compartment for IV templates.
+    return(list(bolus = "1", infusion = "1"))
   }
   list(
     bolus = eqn_route_inputs(model$arg_list$eqn, "bolus"),
@@ -1967,6 +2133,22 @@ pm_data_label_problems <- function(model, data) {
   routes <- model_route_inputs(model)
   model_inputs <- unique(c(routes$bolus, routes$infusion))
   evid <- suppressWarnings(as.numeric(data$evid))
+  # Rows the backend cannot place at all.
+  blank <- function(x) is.na(x) | trimws(as.character(x)) %in% c("", ".")
+  no_input <- !is.na(evid) & evid %in% c(1, 4) & blank(data$input)
+  if (any(no_input)) {
+    msgs <- c(msgs, sprintf(
+      "Dose rows without an INPUT value (subject%s %s). Give each dose the label of a model input.",
+      if (length(unique(data$id[no_input])) == 1) "" else "s", fmt(unique(data$id[no_input]))
+    ))
+  }
+  no_outeq <- !is.na(evid) & evid == 0 & blank(data$outeq)
+  if (any(no_outeq)) {
+    msgs <- c(msgs, sprintf(
+      "Observation rows without an OUTEQ value (subject%s %s). Give each observation the label of a model output.",
+      if (length(unique(data$id[no_outeq])) == 1) "" else "s", fmt(unique(data$id[no_outeq]))
+    ))
+  }
   # EVID 4 (reset) rows can carry a dose too.
   doses <- data[!is.na(evid) & evid %in% c(1, 4) & !is.na(data$input) & !is.na(data$dose), , drop = FALSE]
   if (nrow(doses) > 0) {

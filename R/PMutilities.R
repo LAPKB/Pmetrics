@@ -756,7 +756,7 @@ save_flextable <- function(x) {
 #' @keywords internal
 #'
 cli_ask <- function(text, prompt = ">> ", ...) {
-  cli::cli_text(text, ...)
+  cli::cli_text(text, ..., .envir = parent.frame())
   ans <- readline(prompt = prompt)
   return(ans)
 }

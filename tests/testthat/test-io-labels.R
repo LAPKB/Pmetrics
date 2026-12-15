@@ -66,7 +66,7 @@ testthat::test_that("A label that reuses a variable name is an error", {
             compile = FALSE
         )
     }
-    testthat::expect_message(build(), "Output label \"ke\" is also a parameter")
+    testthat::expect_error(build(), "Output label \"ke\" is also a parameter")
 })
 
 testthat::test_that("An input driving both a bolus and an infusion keeps one label", {
@@ -120,7 +120,7 @@ testthat::test_that("An error model for an unknown output is rejected", {
         )
     }
 
-    testthat::expect_message(build(), "does not match any model output")
+    testthat::expect_error(build(), "does not match any model output")
 })
 
 testthat::test_that("settings.json keys error models by output label, not by declaration order", {
