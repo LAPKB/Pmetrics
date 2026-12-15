@@ -75,6 +75,10 @@ PM_upgrade <- function(x, warn = TRUE) {
       return(pm_upgrade_label_columns(pm_upgrade_occasion_column(value)))
     }
 
+    if (inherits(value, "PM_model")) {
+      return(PM_model$new(value, quiet = !warn))
+    }
+
     # Rebuild PM_op objects so the legacy public `$block` field is replaced by
     # the current `$occasion` field as well as upgrading the underlying data.
     if (inherits(value, "PM_op")) {
@@ -97,6 +101,9 @@ PM_upgrade <- function(x, warn = TRUE) {
     }
 
     if (is.list(value) && !inherits(value, "R6")) {
+      if (inherits(value, "PM_cycle_data") && is.data.frame(value$gamlam) && "outeq" %in% names(value$gamlam)) {
+        value$gamlam$outeq <- pm_label_col(value$gamlam$outeq)
+      }
       attributes_value <- attributes(value)
       value <- lapply(value, upgrade_value)
       attributes(value) <- attributes_value

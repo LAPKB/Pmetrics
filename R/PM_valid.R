@@ -956,9 +956,6 @@ PM_valid <- R6::R6Class(
         result$op
       }
 
-      # order outputs at the same time by label display order (numeric labels
-      # numerically, then alphabetical), never lexicographically, so rows stay
-      # aligned with the data and simulation order
       tempDF <- tempDF |>
         filter(obs != -99, time > 0, pred.type == "pop", icen == "median") |>
         includeExclude(includeID, excludeID) |>
@@ -972,16 +969,11 @@ PM_valid <- R6::R6Class(
         tempDF$tad <- NA
       }
 
-
-      # add PRED_bin to tempDF
-      tempDF$PRED_bin <- PRED_bin$obs$out
-
-      # add pcYij column to tempDF as obs * PREDbin/PREDij
-      tempDF$pcObs <- tempDF$obs * tempDF$PRED_bin / tempDF$pred
-
-      # bin pcYij by time and add to tempDF
-      tempDF$timeBinNum <- dataSub$timeBin[dataSub$evid == 0]
+      obs <- dataSub[dataSub$evid == 0, ]
+      tempDF$timeBinNum <- obs$timeBin[match(as.character(tempDF$time), as.character(obs$time))]
       tempDF$timeBinMedian <- timeMedian$time[match(tempDF$timeBinNum, timeMedian$bin)]
+      tempDF$PRED_bin <- valid_bin_predictions(tempDF, PRED_bin$obs)
+      tempDF$pcObs <- tempDF$obs * tempDF$PRED_bin / tempDF$pred
       if (tad) {
         tempDF$tadBinNum <- dataSub$tadBin[dataSub$evid == 0]
         tempDF$tadBinMedian <- tadMedian$time[match(tempDF$tadBinNum, tadMedian$bin)]
@@ -1904,4 +1896,15 @@ valid_npde_get <- function(lst, label) {
     return(NULL)
   }
   lst[[label]]
+}
+
+valid_bin_predictions <- function(obs, sim) {
+  # Match times at the precision written to the simulation CSV.
+  bins <- dplyr::distinct(sim, id, time = as.character(time), outeq, out)
+  keys <- data.frame(id = as.character(obs$id), time = as.character(obs$timeBinMedian), outeq = obs$outeq)
+  matched <- dplyr::left_join(keys, bins, by = c("id", "time", "outeq"), relationship = "many-to-one")
+  if (anyNA(matched$out)) {
+    cli::cli_abort("Missing prediction for a subject, time bin or output.")
+  }
+  matched$out
 }
