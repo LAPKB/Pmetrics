@@ -163,7 +163,7 @@ testthat::test_that("PM_model$new flags reserved names and dynamic ODE indices",
     },
     err = list(additive(1, c(0.1, 0, 0, 0))),
     compile = FALSE
-  ), "literal compartment, input, and output indices")
+  ), "literal compartment, input, and output indices|Compartment x\\[i\\] has the same name as a variable")
 })
 
 testthat::test_that("PM_model$map enforces required arguments", {

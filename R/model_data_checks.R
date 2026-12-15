@@ -89,7 +89,7 @@ pm_order_theta <- function(theta, model) {
   out
 }
 
-# Largest gap, over subjects, between the end of the last dose (including
+# Largest gap, over subjects and occasions, between the end of the last dose (including
 # ADDL repeats and infusion duration) and the last observation. Used so the
 # backend's idelta grid (last dose + tad) reaches the last observation.
 pm_tad_to_last_obs <- function(data) {
@@ -106,7 +106,10 @@ pm_tad_to_last_obs <- function(data) {
   dose_end <- time + pmax(num(data$addl), 0) * num(data$ii) + num(data$dur)
   is_dose <- data$evid %in% c(1, 4)
   is_obs <- data$evid %in% 0
-  gaps <- vapply(split(seq_len(nrow(data)), data$id), function(rows) {
+  # The backend extends each occasion's grid separately, and an EVID 4 row
+  # starts a new occasion, so the gap is taken per subject and occasion.
+  occasion <- stats::ave(as.numeric(data$evid %in% 4), data$id, FUN = cumsum)
+  gaps <- vapply(split(seq_len(nrow(data)), list(data$id, occasion), drop = TRUE), function(rows) {
     d <- rows[is_dose[rows]]
     o <- rows[is_obs[rows]]
     if (length(d) == 0 || length(o) == 0) {

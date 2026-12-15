@@ -2562,12 +2562,12 @@ return(invisible(retValue))
 #' * **parValues** for simulated parameter values
 #' @param group Optional quoted values to group by, e.g. `group = "outeq"` or
 #' `group = c("id", "outeq")`.
-#' @param outeq Optional output equation(s) to summarize when `field = "obs"`,
-#' e.g. `outeq = 1`. Default (`NULL`) keeps all outputs.
 #' @param statistics The summary statistics to report.
 #' Default is  `c("mean", "sd", "median", "min", "max")`, but
 #' can be any subset of these and can also include specific quantiles, e.g. `c(25, "median", 75)`.
 #' @param digits Integer, used for number of digits to print. Default is value set with `setPMoptions()`.
+#' @param outeq Optional output equation(s) to summarize when `field = "obs"`,
+#' e.g. `outeq = 1`. Default (`NULL`) keeps all outputs.
 #' @param ... Not used.
 #' @return If `group` is omitted, a data frame with rows for each data element except ID,
 #' and columns labeled according to the selected `statistics`. If `group` is specified,
@@ -2584,9 +2584,9 @@ return(invisible(retValue))
 #' @seealso [PM_sim]
 #' @export
 summary.PM_sim <- function(
-  object, include, exclude, field = "obs", group = NULL, outeq = NULL,
+  object, include, exclude, field = "obs", group = NULL,
   statistics = c("mean", "sd", "median", "min", "max"),
-  digits = getPMoptions("digits"), ...
+  digits = getPMoptions("digits"), outeq = NULL, ...
 ) {
   # get the right data
   if (inherits(object, "PM_sim")) {

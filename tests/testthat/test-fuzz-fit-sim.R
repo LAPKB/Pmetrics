@@ -364,6 +364,14 @@ test_that("fuzz 48: summary.PM_sim honours outeq", {
   expect_equal(s2$out[s2$stat == "max"], round(max(obs$out[obs$outeq == 2]), getPMoptions("digits")))
 })
 
+test_that("summary.PM_sim keeps its positional arguments", {
+  m <- r_model_1cmt()
+  s <- PM_sim$new(poppar = data.frame(ke = c(0.1, 0.2), v = c(10, 12)), model = m, data = num_data(), quiet = TRUE, predInt = 0)
+  # outeq comes after digits, so statistics is still the sixth argument
+  positional <- summary(s, , , "obs", NULL, "mean")
+  expect_equal(positional, summary(s, statistics = "mean"))
+})
+
 # 57 ------------------------------------------------------------------------
 test_that("fuzz 57: idelta predictions run to the last observation when tad = 0", {
   m <- PM_model$new(
@@ -376,6 +384,19 @@ test_that("fuzz 57: idelta predictions run to the last observation when tad = 0"
   times <- sort(unique(r$pop$data$time))
   expect_true(all(c(0.5, 3.5, 7.5) %in% times))
   expect_true(max(times) <= 8 + 1e-8)
+})
+
+test_that("the idelta grid gap is taken per occasion", {
+  gap <- getFromNamespace("pm_tad_to_last_obs", "Pmetrics")
+  # occasion 1: dose at 0, observation at 12; EVID 4 starts occasion 2 at 24
+  df <- data.frame(
+    id = 1, time = c(0, 12, 24, 25), evid = c(1, 0, 4, 0),
+    dose = c(100, NA, 100, NA), dur = c(0, NA, 0, NA), addl = NA, ii = NA
+  )
+  expect_equal(gap(df), 12)
+  # occasions restarting at time 0 are measured on their own
+  df$time <- c(0, 12, 0, 1)
+  expect_equal(gap(df), 12)
 })
 
 test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {

@@ -229,6 +229,10 @@ PM_pta <- R6::R6Class(
           pm_model_outputs_of(simdata$data)
         } else if (dataType == 1) {
           pm_model_outputs_of(simdata)
+        } else if (dataType == 3 && length(simdata) > 0 && inherits(simdata[[1]], "PM_sim")) {
+          pm_model_outputs_of(simdata[[1]]$data)
+        } else if (dataType == 3 && length(simdata) > 0 && inherits(simdata[[1]], "PM_sim_data")) {
+          pm_model_outputs_of(simdata[[1]])
         } else {
           NULL
         }

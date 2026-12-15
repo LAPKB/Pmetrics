@@ -335,7 +335,43 @@ PM_opt <- R6::R6Class(
         cli::cli_abort(c("x" = "{.arg poppar} is not a valid object."))
       }
 
-      if (case > 2) { # do not need to simulate for case 1 or 2
+      if (case %in% c(3, 4) && isTRUE(arglist$usePost)) {
+        # Individual MMopt times: simulate each subject's own posterior support
+        # points once, from that subject's data. The simulator cannot do this
+        # with nsim = 0, so each subject is simulated separately.
+        if (!identical(names(weight), "none")) {
+          cli::cli_abort(c("x" = "Weights other than {.code none} are not supported with {.code usePost = TRUE}."))
+        }
+        template <- if (inherits(data, "PM_data")) data$standard_data else as.data.frame(data)
+        template <- template |> includeExclude(
+          if (is.null(arglist$include)) unique(template$id) else arglist$include,
+          if (is.null(arglist$exclude)) NA else arglist$exclude
+        )
+        par_names <- setdiff(names(popPoints), c("id", "point", "prob"))
+        sim_args <- arglist[setdiff(names(arglist), c("usePost", "include", "exclude", "nsim"))]
+        sims <- purrr::map(unique(template$id), \(this_id) {
+          points <- popPoints |>
+            filter(as.character(id) == as.character(this_id)) |>
+            select(all_of(par_names))
+          if (nrow(points) == 0) {
+            cli::cli_abort(c("x" = "Subject {.val {this_id}} has no posterior support points in {.arg poppar}."))
+          }
+          do.call(PM_sim$new, c(
+            list(
+              poppar = as.data.frame(points), model = model,
+              data = PM_data$new(template |> filter(id == this_id), quiet = TRUE),
+              nsim = 0, predInt = predInt
+            ),
+            sim_args
+          ))$data
+        })
+        simdata <- list(data = list(
+          obs = purrr::map(sims, \(s) s$obs) |> dplyr::bind_rows(),
+          parValues = purrr::map(sims, \(s) s$parValues) |> dplyr::bind_rows(),
+          model = sims[[1]]$model
+        ))
+        class(simdata) <- c("PM_sim", "list")
+      } else if (case > 2) { # do not need to simulate for case 1 or 2
         # Cases 3-5 simulate each support point once (nsim = 0). A list of
         # weights, means and covariance (case 6) has no support points, so
         # parameter sets are drawn from it: `nsim` of them, 100 by default.

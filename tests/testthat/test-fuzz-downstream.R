@@ -306,6 +306,18 @@ test_that("PM_opt takes mmInt pairs, weight sums near 1, and simulated poppar wi
   expect_equal(as.character(res$all_mm$id), c("1", "2"))
 })
 
+test_that("PM_opt with usePost = TRUE gives individual sampling times", {
+  o <- quietly(PM_opt$new(NPex, usePost = TRUE, include = 1:2, nsamp = 1, predInt = 1))
+  expect_s3_class(o, "PM_opt")
+  expect_true(is.finite(o$bayesRisk))
+  res <- quietly(o$.__enclos_env__$private$make(poppar = NPex, model = NULL, data = NULL, nsamp = 1, predInt = 1, usePost = TRUE, include = 1:2))
+  expect_equal(as.character(res$all_mm$id), c("1", "2"))
+  expect_error(
+    PM_opt$new(NPex, usePost = TRUE, include = 1:2, nsamp = 1, weight = list(auc = 1)),
+    "Unable to calculate"
+  )
+})
+
 # 61 ---------------------------------------------------------------------------
 
 test_that("PM_pta accepts a plain list of PM_sim objects and rejects other lists clearly (#61)", {
@@ -347,4 +359,29 @@ test_that("PM_pta accepts a plain list of PM_sim objects and rejects other lists
     PM_pta$new(list(1, "a"), target = 1, target_type = "max", success = 1),
     "must contain only"
   )
+})
+
+test_that("PM_pta of a list of simulations defaults to the model's first output", {
+  mod <- PM_model$new(
+    pri = list(ke = ab(0.05, 0.5), v = ab(5, 50)),
+    eqn = function() {
+      dx[1] <- rateiv[1] - ke * x[1]
+    },
+    out = function() {
+      y[z] <- x[1] / v
+      y[a] <- x[1]
+    },
+    err = list(z = proportional(2, c(0.1, 0.1, 0, 0)), a = proportional(2, c(0.1, 0.1, 0, 0))),
+    quiet = TRUE
+  )
+  d <- PM_data$new(data.frame(
+    id = 1, time = c(0, 1, 1, 2, 2), dur = c(1, NA, NA, NA, NA), dose = c(100, NA, NA, NA, NA),
+    input = c(1, NA, NA, NA, NA), out = c(NA, -1, -1, -1, -1), outeq = c(NA, "z", "a", "z", "a")
+  ), quiet = TRUE)
+  s <- quietly(PM_sim$new(poppar = data.frame(ke = c(0.2, 0.3), v = c(10, 12)), model = mod, data = d, quiet = TRUE))
+  single <- quietly(PM_pta$new(s, target = 50, target_type = "max", success = 1))
+  listed <- quietly(PM_pta$new(list(s), target = 50, target_type = "max", success = 1))
+  # concentration z peaks near 9 and amount a near 90, so they differ at 50
+  expect_equal(listed$data$data$prop_success, single$data$data$prop_success)
+  expect_equal(single$data$data$prop_success, quietly(PM_pta$new(s, target = 50, target_type = "max", success = 1, outeq = "z"))$data$data$prop_success)
 })
