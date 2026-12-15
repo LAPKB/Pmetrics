@@ -1094,15 +1094,19 @@ check_updates <- function(verbose = interactive(), timeout = 2) {
   options(timeout = timeout)
 
   installed_pmetrics <- packageVersion("Pmetrics")
+  # The endpoint returns 404 while an r-universe build is failing; the
+  # connection warning must not leak to the user at attach.
   latest_pmetrics <- tryCatch(
-    package_version(
-      jsonlite::fromJSON("https://lapkb.r-universe.dev/api/packages/Pmetrics")$Version
+    suppressWarnings(
+      package_version(
+        jsonlite::fromJSON("https://lapkb.r-universe.dev/api/packages/Pmetrics")$Version
+      )
     ),
     error = function(e) NA
   )
 
   current_r <- getRversion()
-  latest_r_info <- tryCatch(latestR(), error = function(e) NULL)
+  latest_r_info <- tryCatch(suppressWarnings(latestR()), error = function(e) NULL)
   latest_r <- if (!is.null(latest_r_info) && !is.null(latest_r_info$version)) {
     package_version(latest_r_info$version)
   } else {

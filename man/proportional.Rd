@@ -13,9 +13,10 @@ proportional(initial, coeff, fixed = FALSE, outeq = 1)
 
 \item{fixed}{Estimate if \code{FALSE} (default).}
 
-\item{outeq}{The output equation this error model applies to, given either as
-the number used in the model's \code{out} block (e.g. \code{outeq = 2} for \code{Y[2]}) or as
-an output label declared in a DSL model. Defaults to \code{1}.}
+\item{outeq}{The label of the output this error model applies to: the index
+used in the model's \code{out} block (e.g. \code{outeq = 2} for \code{y[2]}, or
+\code{outeq = "cp"} for \code{y[cp]}) or an output label declared in a DSL model.
+Labels are matched by name, never by position. Defaults to \code{1}.}
 }
 \description{
 \ifelse{html}{\href{https://lifecycle.r-lib.org/articles/stages.html#stable}{\figure{lifecycle-stable.svg}{options: alt='[Stable]'}}}{\strong{[Stable]}}

@@ -16,7 +16,8 @@ dashed red line. r template("line")`}
 
 \item{print}{If \code{TRUE}, will print the plotly object and return it. If \code{FALSE}, will only return the plotly object.}
 
-\item{...}{Other parameters to pass to \link{plot.PM_sim}.}
+\item{...}{Other parameters to pass to \link{plot.PM_sim}. The default \code{outeq}
+is the output that was optimized.}
 
 \item{probs}{Default is NA. See \link{plot.PM_sim} for details.}
 }

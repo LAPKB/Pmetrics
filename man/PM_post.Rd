@@ -43,7 +43,7 @@ Michael Neely, Julian Otalvaro
 \item \strong{id} Subject id
 \item \strong{time} Time of predictions in decimal hours
 \item \strong{icen} Prediction based on mean or median of Bayesian posterior parameter distribution
-\item \strong{outeq} Output equation number
+\item \strong{outeq} Output equation label (character), e.g. \code{"1"} or \code{"cp"}
 \item \strong{pred} Predicted output for each outeq
 \item \strong{occasion} Observation occasion number within subjects; occasions are
 delimited by dose reset events (\code{EVID = 4})

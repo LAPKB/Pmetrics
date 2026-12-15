@@ -64,7 +64,7 @@ test_that("fit forwards the ODE solver and numeric settings", {
   expect_identical(captured$params$seed, 7)
 })
 
-test_that("simulation forwards the solver and returns one-based indices", {
+test_that("simulation forwards the solver and returns output labels", {
   model <- make_solver_bridge_model()
   data <- make_solver_bridge_data()
   captured_solver <- NULL
@@ -76,9 +76,9 @@ test_that("simulation forwards the solver and returns one-based indices", {
         id = "1",
         time = 1,
         out = 10,
-        outeq = 0L,
+        outeq = "cp",
         state = 10,
-        state_index = 0L,
+        state_name = "central",
         spp_index = 0L
       )
     },
@@ -88,6 +88,7 @@ test_that("simulation forwards the solver and returns one-based indices", {
   )
 
   expect_identical(captured_solver, "tsit45")
-  expect_identical(result$outeq, 1L)
-  expect_identical(result$state_index, 1L)
+  expect_identical(result$outeq, "cp")
+  expect_identical(result$comp, "central")
+  expect_false("state_name" %in% names(result))
 })

@@ -1,8 +1,9 @@
 # Checks that a data set agrees with a model before it reaches the backend.
 #
-# The backend resolves dose routes, outputs and covariates by label. When the
-# data and the model disagree it fails with a raw panic that names internal
-# indices, so `PM_model$fit()` and `PM_model$sim()` run these checks first.
+# The backend binds covariates by name. When the data and the model disagree it
+# fails with a raw panic, so `PM_model$fit()` and `PM_model$sim()` run these
+# checks first. INPUT/OUTEQ labels and route kinds are checked by
+# `pm_data_label_problems()`.
 # The model side comes from the compiled DSL metadata, so the same checks work
 # for ODE, analytical and `from_dsl` models.
 
@@ -27,108 +28,6 @@ pm_cli_escape <- function(x) gsub("([{}])", "\\1\\1", as.character(x))
 
 pm_cli_labels <- function(x) {
   paste(paste0("`", pm_cli_escape(x), "`"), collapse = ", ")
-}
-
-# Problems with the INPUT/OUTEQ columns of `data` (standard data) for `model`.
-# Returns a character vector of cli-formatted messages; empty if none.
-pm_data_route_problems <- function(model, data, info = pm_model_info(model)) {
-  msg <- character(0)
-  data <- as.data.frame(data)
-  r_model <- !isTRUE(model$model_list$from_dsl)
-  blank <- function(x) is.na(x) | trimws(as.character(x)) %in% c("", ".")
-
-  dose_rows <- data$evid %in% c(1, 4)
-  obs_rows <- data$evid %in% 0
-
-  # rows the backend cannot place at all
-  no_input <- dose_rows & blank(data$input)
-  if (any(no_input)) {
-    msg <- c(msg, paste0(
-      "Dose rows without an {.code INPUT} value (subject(s) ",
-      pm_cli_labels(unique(data$id[no_input])), ")."
-    ))
-  }
-  no_outeq <- obs_rows & blank(data$outeq)
-  if (any(no_outeq)) {
-    msg <- c(msg, paste0(
-      "Observation rows without an {.code OUTEQ} value (subject(s) ",
-      pm_cli_labels(unique(data$id[no_outeq])), ")."
-    ))
-  }
-
-  # dose routes and their kinds
-  model_routes <- pm_input_label(info$routes)
-  model_kinds <- info$route_kinds
-  dur <- suppressWarnings(as.numeric(data$dur))
-  for (kind in c("bolus", "infusion")) {
-    is_kind <- if (kind == "bolus") !is.na(dur) & dur == 0 else !is.na(dur) & dur > 0
-    rows <- dose_rows & !blank(data$input) & is_kind
-    if (!any(rows)) next
-    data_labels <- unique(as.character(data$input[rows]))
-    # a route declared without a kind accepts both bolus and infusion doses
-    have <- model_routes[is.na(model_kinds) | model_kinds %in% c(kind, "")]
-    missing <- data_labels[!pm_input_label(data_labels) %in% have]
-    if (length(missing) == 0) next
-
-    Kind <- if (kind == "bolus") "Bolus" else "Infusion"
-    hint <- if (!r_model) {
-      ""
-    } else if (kind == "bolus") {
-      " Use {.code b[j]} or {.code bolus[j]}, for example, to represent bolus inputs in the equations."
-    } else {
-      " Use {.code r[j]} or {.code rateiv[j]}, for example, to represent infusion inputs in the equations."
-    }
-    where <- if (r_model) "the model equations" else "the model"
-    msg <- c(msg, paste0(
-      Kind, " input(s) ", pm_cli_labels(missing), " ",
-      if (length(missing) == 1) "is" else "are",
-      " missing from ", where, ".", hint
-    ))
-    # explain the likely cause for each missing label
-    for (lab in missing) {
-      norm <- pm_input_label(lab)
-      if (norm %in% model_routes) {
-        other <- unique(model_kinds[model_routes == norm])
-        msg <- c(msg, paste0(
-          "Input ", pm_cli_labels(lab), " is declared in the model only as ",
-          paste(other, collapse = "/"), ", but the data give ",
-          if (kind == "bolus") "bolus doses ({.code DUR} = 0)" else "infusions ({.code DUR} > 0)",
-          "."
-        ))
-      } else {
-        case_match <- unique(info$routes[tolower(model_routes) == tolower(norm)])
-        if (length(case_match) > 0) {
-          msg <- c(msg, paste0(
-            "Input labels are case-sensitive: the data use ", pm_cli_labels(lab),
-            " but the model declares ", pm_cli_labels(case_match), "."
-          ))
-        }
-      }
-    }
-  }
-
-  # output labels
-  obs_labels <- unique(as.character(data$outeq[obs_rows & !blank(data$outeq)]))
-  model_outputs <- pm_output_label(info$outputs)
-  unknown <- obs_labels[!pm_output_label(obs_labels) %in% model_outputs]
-  if (length(unknown) > 0) {
-    msg <- c(msg, paste0(
-      "Output(s) ", pm_cli_labels(unknown), " in the data ",
-      if (length(unknown) == 1) "is" else "are",
-      " not defined by the model (model outputs: ", pm_cli_labels(info$outputs), ")."
-    ))
-    for (lab in unknown) {
-      case_match <- unique(info$outputs[tolower(model_outputs) == tolower(pm_output_label(lab))])
-      if (length(case_match) > 0) {
-        msg <- c(msg, paste0(
-          "Output labels are case-sensitive: the data use ", pm_cli_labels(lab),
-          " but the model declares ", pm_cli_labels(case_match), "."
-        ))
-      }
-    }
-  }
-
-  msg
 }
 
 # Problems with model covariates for `data` (standard data or PM_data).

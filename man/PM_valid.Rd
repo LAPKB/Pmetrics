@@ -147,13 +147,15 @@ This will be \code{NA} if \code{tad = FALSE}.
   Replay captured NPDE summary statistics.
   \subsection{Usage}{
     \if{html}{\out{<div class="r">}}
-    \preformatted{PM_valid$show_npde_stats(outeq = 1, tad = FALSE)}
+    \preformatted{PM_valid$show_npde_stats(outeq = NULL, tad = FALSE)}
     \if{html}{\out{</div>}}
   }
   \subsection{Arguments}{
     \if{html}{\out{<div class="arguments">}}
     \describe{
-      \item{\code{outeq}}{Output equation number to replay.}
+      \item{\code{outeq}}{Output label to replay, as in the model outputs and the
+data \code{outeq} column. Numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Default (\code{NULL}) is the first output label.}
       \item{\code{tad}}{Logical; replay TAD-based NPDE stats.}
     }
     \if{html}{\out{</div>}}

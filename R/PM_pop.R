@@ -42,7 +42,7 @@ PM_pop <- R6::R6Class(
     #' * **id** Subject id
     #' * **time** Time of predictions in decimal hours
     #' * **icen** Prediction based on mean or median of Bayesian posterior parameter distribution
-    #' * **outeq** Output equation number
+    #' * **outeq** Output equation label (character), e.g. `"1"` or `"cp"`
     #' * **pred** Predicted output for each outeq
     #' * **occasion** Observation occasion number within subjects; occasions are
     #'   delimited by dose reset events (`EVID = 4`)
@@ -93,20 +93,7 @@ PM_pop <- R6::R6Class(
   private = list(
     make = function(data, path) {
       if (file.exists(file.path(path, "pred.csv"))) {
-        op_raw <- readr::read_csv(
-          file = file.path(path, "pred.csv"),
-          col_types = list(
-            time = readr::col_double(),
-            outeq = readr::col_integer(),
-            block = readr::col_integer(),
-            obs = readr::col_double(),
-            cens = readr::col_character(),
-            pop_mean = readr::col_double(),
-            pop_median = readr::col_double(),
-            post_mean = readr::col_double(),
-            post_median = readr::col_double()
-          ), show_col_types = FALSE
-        )
+        op_raw <- pm_read_pred_csv(file.path(path, "pred.csv")) # in PM_op.R
       } else if (inherits(data, "PM_pop") & !is.null(data$data)) { # file not there, and already PM_pop
         upgraded_data <- PM_upgrade(data$data)
         class(upgraded_data) <- c("PM_pop_data", "data.frame")
@@ -133,7 +120,6 @@ PM_pop <- R6::R6Class(
         )) |>
         mutate(occasion = block + 1) |>
         select(-block) |>
-        mutate(outeq = normalize_engine_index(outeq)) |>
         relocate(id, time, icen, outeq, pred, occasion)
 
       class(pop) <- c("PM_pop_data", "data.frame")
@@ -186,13 +172,16 @@ PM_pop <- R6::R6Class(
 #' (via `outeq`), `marker$color` can be a palette name from `RColorBrewer::brewer.pal.info` or
 #' a vector of colors. Line colors are automatically matched to marker colors.
 #' @param out_names A character vector of names to label the output equations if `legend = TRUE`.
-#' Must be at least as long as the maximum value in `outeq`.
+#' Either named by output label, e.g. `c("1" = "Conc A", cp = "Conc B")`, or unnamed
+#' and the same length as `outeq`, in the same order.
 #' Example: `c("Conc A", "Conc B")` if `outeq = c(1, 2)`.
 #' @param mult `r template("mult")`
 #' @param icen Can be `"median"` for predictions based on the median of the parameter
 #' value distributions, or `"mean"`. Default is `"median"`.
 #' Only a single value is accepted; `outeq` is the sole grouping dimension.
-#' @param outeq `r template("outeq")` Default is 1, but can be multiple if present in the data, e.g. `1:2` or `c(1, 3)`.
+#' @param outeq `r template("outeq")` Outputs are identified by label, matched exactly by name.
+#' Default (`NULL`) is the first output label, but can be multiple if present in the data,
+#' e.g. `c(1, 2)` or `c("cp", "ce")`.
 #' @param occasion `r template("occasion")` Default is 1, but can be multiple if present in the data, as for `outeq`.
 #' @param block `r lifecycle::badge("deprecated")` Use `occasion` instead.
 #' @param overlay Operator to overlay all time prediction profiles in a single plot.
@@ -235,7 +224,7 @@ plot.PM_pop <- function(
   out_names = NULL,
   mult = 1,
   icen = "median",
-  outeq = 1,
+  outeq = NULL,
   occasion = 1,
   overlay = TRUE,
   legend = FALSE,
@@ -266,6 +255,7 @@ plot.PM_pop <- function(
     x$data
   }
   x <- PM_upgrade(x)
+  outeq <- pm_resolve_labels(outeq, x$outeq, arg = "outeq")
 
   user_color <- if (is.list(marker) && !is.null(marker$color)) marker$color else NULL
 
@@ -365,17 +355,14 @@ plot.PM_pop <- function(
 
   # group by outeq only
   if (length(outeq) > 1) {
-    if (is.null(out_names)) {
-      out_names_vec <- paste0("Output ", seq_len(max(outeq)))
-    } else if (length(out_names) < max(outeq)) {
-      cli::cli_abort(c("x" = "The number of names in {.var out_names} must be at least as long as the maximum value in {.var outeq}."))
-    } else {
-      out_names_vec <- out_names
-    }
-    presub$group <- out_names_vec[presub$outeq]
+    out_names_vec <- pm_output_group_names(outeq, out_names)
+    presub$group <- factor(
+      unname(out_names_vec[as.character(presub$outeq)]),
+      levels = unique(unname(out_names_vec))
+    )
+  } else {
+    presub$group <- factor(presub$group)
   }
-
-  presub$group <- factor(presub$group)
 
   # select relevant columns
   sub <- presub |>
@@ -493,7 +480,8 @@ plot.PM_pop <- function(
 #' @param digits Integer, used for number of digits to print.
 #' @param icen Can be either "median" for the predictions based on medians of the population parameter value
 #' distributions, or "mean".  Default is "median".
-#' @param outeq Output equation number.  Default is 1.
+#' @param outeq Output equation label (e.g. `1` or `"cp"`), matched exactly by
+#' name. Default (`NULL`) is the first output label.
 #' @param ... Not used.
 #' @return A data frame with the minimum, first quartile, median, third quartile, maximum,
 #' mean and standard deviation for times and predictions in `x`.
@@ -511,7 +499,7 @@ plot.PM_pop <- function(
 summary.PM_pop <- function(
   object, digits = max(3, getOption("digits") - 3),
   icen = "median",
-  outeq = 1, ...
+  outeq = NULL, ...
 ) {
   sumWrk <- function(data) {
     sumstat <- matrix(NA, nrow = 7, ncol = 2, dimnames = list(c("Min", "25%", "Median", "75%", "Max", "Mean", "SD"), c("Time", "Pred")))
@@ -541,6 +529,12 @@ summary.PM_pop <- function(
     object <- object$data
   }
 
+  # An unknown label is an error, not an empty summary.
+  outeq <- pm_resolve_labels(
+    if (is.null(outeq)) NULL else pm_label_col(outeq)[1],
+    object$outeq,
+    arg = "outeq"
+  )
   object <- object |> filter(outeq == !!outeq, icen == !!icen)
   if (all(is.na(object$pred))) {
     result <- NA
@@ -548,4 +542,41 @@ summary.PM_pop <- function(
     result <- sumWrk(object)
   }
   return(result)
+}
+
+
+# Internal functions -----------------------------------------------------------
+
+# Legend names for the selected output labels, used by plot.PM_pop and
+# plot.PM_post. Returns a character vector named by output label. `out_names`
+# can be named by output label, or unnamed and in the same order as `outeq`.
+pm_output_group_names <- function(outeq, out_names = NULL, call = rlang::caller_env()) {
+  outeq <- pm_label_col(outeq)
+  if (is.null(out_names)) {
+    return(stats::setNames(paste("Output", outeq), outeq))
+  }
+  if (!is.null(names(out_names)) && all(nzchar(names(out_names)))) {
+    names(out_names) <- pm_label_col(names(out_names))
+    missing_names <- setdiff(outeq, names(out_names))
+    if (length(missing_names) > 0) {
+      cli::cli_abort(
+        c(
+          "x" = "{.var out_names} has no name for output{?s} {.val {missing_names}}.",
+          "i" = "Name {.var out_names} by output label, e.g. {.code c(\"1\" = \"Conc A\")}."
+        ),
+        call = call
+      )
+    }
+    return(out_names[outeq])
+  }
+  if (length(out_names) != length(outeq)) {
+    cli::cli_abort(
+      c(
+        "x" = "{.var out_names} must have one name for each output in {.var outeq} ({length(outeq)}), or be named by output label.",
+        "i" = "Selected output{?s}: {.val {outeq}}."
+      ),
+      call = call
+    )
+  }
+  stats::setNames(as.character(out_names), outeq)
 }

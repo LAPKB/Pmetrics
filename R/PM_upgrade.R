@@ -5,7 +5,9 @@
 #'
 #' Upgrades data created by older Pmetrics versions to the current schema.
 #' In particular, the former observation-occasion column, `block`, is renamed
-#' to `occasion` throughout data frames embedded in the supplied object.
+#' to `occasion` throughout data frames embedded in the supplied object, and
+#' numeric `outeq` and `input` columns are converted to character labels, since
+#' outputs and inputs are identified by label rather than by number.
 #'
 #' `PM_upgrade()` is called automatically by Pmetrics object constructors, so
 #' most users only need it when working directly with an older saved data frame
@@ -49,9 +51,28 @@ PM_upgrade <- function(x, warn = TRUE) {
     data
   }
 
+  # Inputs and outputs are labels (character), never positions. Older objects
+  # stored them as numbers; convert silently, since the values are unchanged.
+  # Only event and prediction tables (which have a `time` column) hold labels;
+  # parameter tables such as `parValues` may have a numeric parameter that
+  # happens to be called `input`. Compartment labels (`comp`) exist only in
+  # simulation amounts and are converted there (`pm_upgrade_sim_data()`),
+  # since data may have a numeric covariate called `comp`.
+  pm_upgrade_label_columns <- function(data) {
+    if (!is.data.frame(data) || !"time" %in% names(data)) {
+      return(data)
+    }
+    for (col in intersect(c("outeq", "input"), names(data))) {
+      if (!is.character(data[[col]])) {
+        data[[col]] <- pm_label_col(data[[col]])
+      }
+    }
+    data
+  }
+
   upgrade_value <- function(value) {
     if (is.data.frame(value)) {
-      return(pm_upgrade_occasion_column(value))
+      return(pm_upgrade_label_columns(pm_upgrade_occasion_column(value)))
     }
 
     # Rebuild PM_op objects so the legacy public `$block` field is replaced by
@@ -67,6 +88,12 @@ PM_upgrade <- function(x, warn = TRUE) {
       rebuilt$pop <- upgrade_value(value$pop)
       rebuilt$post <- upgrade_value(value$post)
       return(rebuilt)
+    }
+
+    # Simulation data store each output's position; map it to the model's
+    # output label before the columns become character.
+    if (inherits(value, "PM_sim_data")) {
+      return(pm_upgrade_sim_data(value))
     }
 
     if (is.list(value) && !inherits(value, "R6")) {
