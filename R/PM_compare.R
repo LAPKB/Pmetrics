@@ -436,7 +436,8 @@ PM_compare <- function(..., icen = "median", outeq = 1, plot = FALSE) {
     nvar = purrr::map_int(allObj, \(x) length(names(x$final$popMean))),
     # par = purrr::map_chr(allObj, \(x) paste(names(x$final$popMean), collapse = ", ")),
     converged = purrr::map_lgl(allObj, \(x) {
-      grepl("Converged", x$cycle$data$status)
+      # Accept both legacy statuses and the engine's current stop reason.
+      tolower(trimws(x$cycle$data$status)) %in% c("converged", "stopped (converged)")
     }),
     ll = purrr::map_dbl(allObj, \(x) {
       tail(x$cycle$data$objective$neg2ll, 1)

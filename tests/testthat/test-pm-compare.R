@@ -1,4 +1,4 @@
-test_that("PM_compare uses the selected output equation and central tendency", {
+test_that("PM_compare reports selected metrics and convergence statuses", {
   testthat::local_mocked_bindings(
     getPMoptions = function(opt) {
       switch(opt, bias_method = "mae", imp_method = "mse",
@@ -63,5 +63,23 @@ test_that("PM_compare uses the selected output equation and central tendency", {
       expect_equal(result[["-2*LL"]], c(100, 100))
       expect_equal(result$aic, c(102, 102))
     }
+  }
+
+  statuses <- c(
+    "Converged", "Stopped (converged)",
+    "Maximum cycles reached", "Stopped (maximum cycles reached)",
+    "Stopped (stop file detected)", "Stopped (aborted)", "Continue",
+    "Not converged", "Unconverged"
+  )
+  expected <- c(TRUE, TRUE, rep(FALSE, 7))
+  for (i in seq_along(statuses)) {
+    run1$cycle$data$status <- statuses[i]
+    run2$cycle$data$status <- statuses[length(statuses) + 1L - i]
+    result <- PM_compare(run1, run2)
+    expect_identical(
+      result$converged,
+      c(expected[i], rev(expected)[i]),
+      info = statuses[i]
+    )
   }
 })
