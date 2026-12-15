@@ -233,14 +233,19 @@ test_that("backend errors do not print a Rust panic banner", {
   expect_match(res, "unknown identifier")
   # The banner is written by Rust straight to the process stderr, so run the
   # failing call in a child R process and inspect everything it printed.
-  skip_if_not(nzchar(Sys.which("Rscript")))
+  rscript <- file.path(R.home("bin"), "Rscript")
+  skip_if_not(file.exists(rscript) || file.exists(paste0(rscript, ".exe")))
   script <- tempfile(fileext = ".R")
   writeLines(c(
     sprintf(".libPaths(c(%s))", paste(deparse(.libPaths()), collapse = "")),
     "suppressPackageStartupMessages(library(Pmetrics))",
-    "try(Pmetrics:::model_metadata('name = a\\nkind = ode\\nparams = p\\nstates = x1\\noutputs = 1\\ndx(x1) = -foo * x1\\nout(1) = x1', NULL), silent = TRUE)"
+    "try(Pmetrics:::model_metadata('name = a\\nkind = ode\\nparams = p\\nstates = x1\\noutputs = 1\\ndx(x1) = -foo * x1\\nout(1) = x1', NULL), silent = TRUE)",
+    "cat('CHILD-DONE\\n')"
   ), script)
-  child <- system2(Sys.which("Rscript"), script, stdout = TRUE, stderr = TRUE, env = "RUST_BACKTRACE=")
+  # R CMD check sets R_TESTS to a startup file the child cannot find, and puts
+  # a wrapper Rscript first on the PATH, so call R's own Rscript without it.
+  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE, env = c("RUST_BACKTRACE=", "R_TESTS=")))
+  expect_true(any(grepl("CHILD-DONE", child)), info = paste(child, collapse = "\n"))
   expect_false(any(grepl("panicked at", child)))
 })
 

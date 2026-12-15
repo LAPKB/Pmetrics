@@ -380,7 +380,8 @@ test_that("fuzz 57: idelta predictions run to the last observation when tad = 0"
 test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {
   # The progress bar is written by Rust straight to the process stdout, so the
   # fit runs in a child R process and everything it prints is inspected.
-  skip_if_not(nzchar(Sys.which("Rscript")))
+  rscript <- file.path(R.home("bin"), "Rscript")
+  skip_if_not(file.exists(rscript) || file.exists(paste0(rscript, ".exe")))
   script <- tempfile(fileext = ".R")
   writeLines(c(
     sprintf(".libPaths(c(%s))", paste(deparse(.libPaths()), collapse = "")),
@@ -390,8 +391,10 @@ test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs",
     "r <- m$fit(data = d, path = tempfile(), cycles = 1, points = 20, report = 'none', quiet = TRUE)",
     "cat('FIT-DONE', inherits(r, 'PM_result'), '\\n')"
   ), script)
-  child <- system2(Sys.which("Rscript"), script, stdout = TRUE, stderr = TRUE)
-  expect_true(any(grepl("FIT-DONE TRUE", child)))
+  # R CMD check sets R_TESTS to a startup file the child cannot find, and puts
+  # a wrapper Rscript first on the PATH, so call R's own Rscript without it.
+  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE, env = "R_TESTS="))
+  expect_true(any(grepl("FIT-DONE TRUE", child)), info = paste(child, collapse = "\n"))
   expect_false(any(grepl("Progress:|Initializing model fit|\\[INFO\\]|\\[WARN\\]", child)))
 })
 

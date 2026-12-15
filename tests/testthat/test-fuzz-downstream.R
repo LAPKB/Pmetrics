@@ -263,6 +263,49 @@ test_that("PM_opt works with data-frame poppar and auc/max/min weights (#38)", {
   expect_match(conditionMessage(err$parent), "do not sum to 1")
 })
 
+test_that("PM_opt takes mmInt pairs, weight sums near 1, and simulated poppar without data", {
+  mod <- PM_model$new(
+    pri = list(ka = ab(0.1, 2), ke = ab(0.05, 0.5), v = ab(5, 50)),
+    eqn = function() {
+      dx[1] <- -ka * x[1] + b[1]
+      dx[2] <- ka * x[1] - ke * x[2]
+    },
+    out = function() {
+      y[1] <- x[2] / v
+    },
+    err = list(proportional(2, c(0.1, 0.1, 0, 0))),
+    quiet = TRUE
+  )
+  two_subjects <- PM_data$new(data.frame(
+    id = rep(c(1, 2), each = 6), time = rep(c(0, 1, 2, 4, 8, 12), 2),
+    dur = rep(c(0, NA, NA, NA, NA, NA), 2),
+    dose = rep(c(100, NA, NA, NA, NA, NA), 2), input = rep(c(1, NA, NA, NA, NA, NA), 2),
+    out = rep(c(NA, -1, -1, -1, -1, -1), 2), outeq = rep(c(NA, 1, 1, 1, 1, 1), 2)
+  ), quiet = TRUE)
+  pts <- data.frame(ka = c(0.5, 1, 1.5), ke = c(0.1, 0.2, 0.3), v = c(8, 10, 15), prob = c(0.3, 0.4, 0.3))
+
+  # a plain vector of start/stop pairs means the same as a list of intervals
+  as_list <- quietly(PM_opt$new(pts, model = mod, data = two_subjects, nsamp = 1, mmInt = list(c(0, 2), c(6, 10))))
+  as_pairs <- quietly(PM_opt$new(pts, model = mod, data = two_subjects, nsamp = 1, mmInt = c(0, 2, 6, 10)))
+  expect_equal(as_pairs$sampleTime, as_list$sampleTime)
+  expect_equal(as_pairs$mmInt, as_list$mmInt)
+  expect_true(all(as_pairs$sampleTime <= 2 | (as_pairs$sampleTime >= 6 & as_pairs$sampleTime <= 10)))
+
+  err <- tryCatch(PM_opt$new(pts, model = mod, data = two_subjects, nsamp = 1, mmInt = c(0, 2, 6)), error = function(e) e)
+  expect_match(conditionMessage(err$parent), "start/stop pairs")
+  err <- tryCatch(PM_opt$new(pts, model = mod, data = two_subjects, nsamp = 1, mmInt = c(100, 200)), error = function(e) e)
+  expect_match(conditionMessage(err$parent), "No simulated observations")
+
+  # weights that sum to 1 only up to floating point are accepted
+  s <- quietly(PM_sim$new(poppar = pts[, 1:3], model = mod, data = two_subjects, quiet = TRUE))
+  o <- quietly(PM_opt$new(s, nsamp = 1, weight = list(auc = 0.1, max = 0.2, none = 0.7)))
+  expect_s3_class(o, "PM_opt")
+
+  # an already simulated poppar needs no data: each subject keeps its row
+  res <- quietly(o$.__enclos_env__$private$make(poppar = s, model = NULL, data = NULL, nsamp = 1))
+  expect_equal(as.character(res$all_mm$id), c("1", "2"))
+})
+
 # 61 ---------------------------------------------------------------------------
 
 test_that("PM_pta accepts a plain list of PM_sim objects and rejects other lists clearly (#61)", {
