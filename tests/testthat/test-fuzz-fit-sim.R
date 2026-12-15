@@ -220,9 +220,9 @@ test_that("fuzz 36: output noise keeps observation times, makecsv writes the fil
 test_that("fuzz 26: sim checks INPUT/OUTEQ labels and route kinds before the backend", {
   m <- r_model_1cmt()
   th <- matrix(c(0.1, 10), 1, dimnames = list(NULL, c("ke", "v")))
-  expect_error(m$sim(num_data(dur = c(1, NA, NA)), th), "Infusion input")
-  expect_error(m$sim(num_data(input = c(2, NA, NA)), th), "Bolus input")
-  expect_error(m$sim(num_data(outeq = c(NA, 1, 2)), th), "not defined by the model")
+  expect_error(m$sim(num_data(dur = c(1, NA, NA)), th), "given as an infusion")
+  expect_error(m$sim(num_data(input = c(2, NA, NA)), th), "is not an input of the model")
+  expect_error(m$sim(num_data(outeq = c(NA, 1, 2)), th), "is not an output of the model")
 
   dsl <- "
 name = m
@@ -240,8 +240,8 @@ out(cp) = central / v
       input = c(inp, NA), out = c(NA, -1), outeq = c(NA, oq)
     ), quiet = TRUE)
   }
-  expect_error(md$sim(dd("Oral", "cp"), th), "case-sensitive")
-  expect_error(md$sim(dd("oral", "CP"), th), "case-sensitive")
+  expect_error(md$sim(dd("Oral", "cp"), th), "including case")
+  expect_error(md$sim(dd("oral", "CP"), th), "including case")
   expect_s3_class(md$sim(dd("oral", "cp"), th), "data.frame")
 })
 
@@ -260,7 +260,7 @@ test_that("fuzz 29: route kinds are checked in sim and in fit for analytical and
   m <- r_model_1cmt()
   expect_error(
     m$sim(num_data(dur = c(1, NA, NA)), matrix(c(0.1, 10), 1)),
-    "declared in the model only as bolus"
+    "given as an infusion"
   )
 
   # analytical DSL model that only declares an infusion route
@@ -279,8 +279,8 @@ out(cp) = central / v
     id = 1, time = c(0, 1, 2), evid = c(1, 0, 0), dose = c(100, NA, NA), dur = c(0, NA, NA),
     input = c("iv", NA, NA), out = c(NA, 8, 6), outeq = c(NA, "cp", "cp")
   ), quiet = TRUE)
-  expect_error(ma$sim(d_bolus, matrix(c(0.3, 10), 1)), "Bolus input")
-  expect_error(tiny_fit(ma, d_bolus), "Bolus input")
+  expect_error(ma$sim(d_bolus, matrix(c(0.3, 10), 1)), "given as a bolus")
+  expect_error(tiny_fit(ma, d_bolus), "given as a bolus")
 })
 
 # 30 ------------------------------------------------------------------------
@@ -344,7 +344,8 @@ test_that("fuzz 60: compartment amounts are not duplicated per output", {
   s <- PM_sim$new(poppar = data.frame(ka = 1, ke = 0.2, v = 10), model = two_output_model(), data = PM_data$new(df, quiet = TRUE), quiet = TRUE)
   amt <- s$data$amt
   expect_equal(nrow(amt), 2)
-  expect_equal(sort(amt$comp), c(1, 2))
+  # compartments are labels: "1" for x[1], "2" for x[2]
+  expect_equal(sort(amt$comp), c("1", "2"))
 })
 
 test_that("fuzz 48: summary.PM_sim honours outeq", {

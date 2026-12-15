@@ -322,10 +322,12 @@ For example,
 the input label: a number such as \code{1} or a bare name such as \code{iv}. It is
 matched exactly, including case, against the \code{input} column of the data,
 and a name must not also be a parameter, covariate or variable. An infusion may be a standalone additive term
-or one exact product with a scale, such as \code{R[1] * iv_scale}. The scale is
+or one exact product or quotient with a scale, such as \code{R[1] * iv_scale}
+or \code{R[1] / 2}. The scale is
 evaluated continuously in the differential equation.
 \item \code{B[j]} or \code{bolus[j]} for a bolus input. A bolus may be a standalone
-additive term or one exact product with a scale, such as \code{B[1] * v}.
+additive term or one exact product or quotient with a scale, such as
+\code{B[1] * v} or \code{B[1] / v}.
 The scale is applied to the bolus dose and does not affect an infusion with
 the same input label. For example, \code{B[oral]} is a bolus given with
 \code{input = oral} in the data.

@@ -2077,14 +2077,10 @@ model_route_inputs <- function(model) {
     ))
   }
   if (identical(ml$type, "Analytical")) {
-    # Analytical templates take one dose input, "1": a bolus into the depot
-    # for absorption templates, an infusion for IV templates.
-    structure <- dsl_analytical_structure(ml$name)
-    absorption <- !is.na(structure) && grepl("absorption", structure)
-    return(list(
-      bolus = if (absorption) "1" else character(0),
-      infusion = if (absorption) character(0) else "1"
-    ))
+    # Analytical templates take one dose input, "1", as a bolus or an
+    # infusion: into the depot and the central compartment for absorption
+    # templates, into the central compartment for IV templates.
+    return(list(bolus = "1", infusion = "1"))
   }
   list(
     bolus = eqn_route_inputs(model$arg_list$eqn, "bolus"),
@@ -2103,6 +2099,22 @@ pm_data_label_problems <- function(model, data) {
   routes <- model_route_inputs(model)
   model_inputs <- unique(c(routes$bolus, routes$infusion))
   evid <- suppressWarnings(as.numeric(data$evid))
+  # Rows the backend cannot place at all.
+  blank <- function(x) is.na(x) | trimws(as.character(x)) %in% c("", ".")
+  no_input <- !is.na(evid) & evid %in% c(1, 4) & blank(data$input)
+  if (any(no_input)) {
+    msgs <- c(msgs, sprintf(
+      "Dose rows without an INPUT value (subject%s %s). Give each dose the label of a model input.",
+      if (length(unique(data$id[no_input])) == 1) "" else "s", fmt(unique(data$id[no_input]))
+    ))
+  }
+  no_outeq <- !is.na(evid) & evid == 0 & blank(data$outeq)
+  if (any(no_outeq)) {
+    msgs <- c(msgs, sprintf(
+      "Observation rows without an OUTEQ value (subject%s %s). Give each observation the label of a model output.",
+      if (length(unique(data$id[no_outeq])) == 1) "" else "s", fmt(unique(data$id[no_outeq]))
+    ))
+  }
   # EVID 4 (reset) rows can carry a dose too.
   doses <- data[!is.na(evid) & evid %in% c(1, 4) & !is.na(data$input) & !is.na(data$dose), , drop = FALSE]
   if (nrow(doses) > 0) {

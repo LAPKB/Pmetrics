@@ -155,30 +155,31 @@ test_that("analytical templates check their required parameters (33)", {
 })
 
 test_that("from_dsl rejects err names that conflict with an explicit outeq (44)", {
-  dsl <- "name = a\nkind = ode\nparams = ke, v\nstates = central\noutputs = cp, outeq_2\ndx(central) = bolus(input_1) - ke * central\nout(cp) = central / v\nout(outeq_2) = central\n"
+  dsl <- "name = a\nkind = ode\nparams = ke, v\nstates = central\noutputs = cp, 2\ndx(central) = bolus(1) - ke * central\nout(cp) = central / v\nout(2) = central\n"
   expect_error(
     PM_model$from_dsl(dsl,
       pri = list(ke = ab(0.01, 1), v = ab(1, 100)),
       err = list(
         cp = additive(1, c(0.1, 0, 0, 0), outeq = 2),
-        outeq_2 = proportional(1, c(0.1, 0, 0, 0), outeq = "cp")
+        "2" = proportional(1, c(0.1, 0, 0, 0), outeq = "cp")
       ),
       quiet = TRUE
     ),
-    "conflict with the `outeq`"
+    "name different outputs"
   )
 
   m <- PM_model$from_dsl(dsl,
     pri = list(ke = ab(0.01, 1), v = ab(1, 100)),
     err = list(
-      outeq_2 = proportional(1, c(0.1, 0, 0, 0), outeq = 2),
+      "2" = proportional(1, c(0.1, 0, 0, 0), outeq = 2),
       cp = additive(1, c(0.1, 0, 0, 0))
     ),
     quiet = TRUE
   )
+  # error models are put in the order of the DSL outputs
   expect_equal(
-    vapply(m$model_list$err, function(e) e$type, character(1)),
-    c(cp = "additive", outeq_2 = "proportional")
+    unname(vapply(m$model_list$err, function(e) e$type, character(1))),
+    c("additive", "proportional")
   )
 })
 
