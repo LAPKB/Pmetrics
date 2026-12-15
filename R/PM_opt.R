@@ -362,21 +362,26 @@ PM_opt <- R6::R6Class(
               nsim = 0, predInt = predInt
             ),
             sim_args
-          ))$data
+          ))
           # keep which subject each parameter set belongs to, and its
           # posterior probability, so the simulation can be reused as poppar
-          sim$parValues <- sim$parValues |>
+          sim$data$parValues <- sim$data$parValues |>
             dplyr::select(-dplyr::any_of(c("id", "prob"))) |>
             dplyr::mutate(id = this_id, .before = 1) |>
             dplyr::mutate(prob = subject_points$prob)
           sim
         })
-        simdata <- list(data = list(
-          obs = purrr::map(sims, \(s) s$obs) |> dplyr::bind_rows(),
-          parValues = purrr::map(sims, \(s) s$parValues) |> dplyr::bind_rows(),
-          model = sims[[1]]$model
-        ))
-        class(simdata) <- c("PM_sim", "list")
+        # Combine into the first subject's PM_sim, so the result keeps the
+        # PM_sim methods (save, plot, summary) and simulation metadata.
+        simdata <- sims[[1]]
+        combine <- function(field) purrr::map(sims, \(s) s$data[[field]]) |> dplyr::bind_rows()
+        simdata$data$obs <- combine("obs")
+        simdata$data$amt <- combine("amt")
+        simdata$data$parValues <- combine("parValues")
+        simdata$data$template <- PM_data$new(
+          purrr::map(sims, \(s) s$data$template$standard_data) |> dplyr::bind_rows(),
+          quiet = TRUE
+        )
       } else if (case > 2) { # do not need to simulate for case 1 or 2
         # Cases 3-5 simulate each support point once (nsim = 0). A list of
         # weights, means and covariance (case 6) has no support points, so

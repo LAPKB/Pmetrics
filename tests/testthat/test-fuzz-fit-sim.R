@@ -397,6 +397,9 @@ test_that("the idelta grid gap is taken per occasion", {
   # occasions restarting at time 0 are measured on their own
   df$time <- c(0, 12, 0, 1)
   expect_equal(gap(df), 12)
+  # a subject without doses is measured from time 0
+  obs_only <- data.frame(id = 1, time = c(1, 5), evid = 0, dose = NA, dur = NA, addl = NA, ii = NA)
+  expect_equal(gap(obs_only), 5)
 })
 
 test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {

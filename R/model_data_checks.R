@@ -112,10 +112,12 @@ pm_tad_to_last_obs <- function(data) {
   gaps <- vapply(split(seq_len(nrow(data)), list(data$id, occasion), drop = TRUE), function(rows) {
     d <- rows[is_dose[rows]]
     o <- rows[is_obs[rows]]
-    if (length(d) == 0 || length(o) == 0) {
+    if (length(o) == 0) {
       return(0)
     }
-    max(time[o]) - max(dose_end[d])
+    # without a dose (e.g. a decay set up in `ini`) the grid starts at zero
+    last_dose <- if (length(d) == 0) 0 else max(dose_end[d])
+    max(time[o]) - last_dose
   }, numeric(1))
   max(0, gaps)
 }
