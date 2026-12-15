@@ -156,3 +156,23 @@ test_that("PM_model$fit supports numeric prior run and normalizes theta.csv colu
   expect_false(file.exists(file.path(getwd(), "prior.csv")))
   expect_equal(names(utils::read.csv(file.path(captured_wd, "prior.csv"), check.names = FALSE)), c(params, "prob"))
 })
+
+test_that("PM_model$fit rejects prior columns that differ only by case for an R model", {
+  model <- PM_model$new(x = NPex$model, compile = FALSE)
+  params <- tolower(names(model$model_list$pri))
+  prior_df <- make_prior_df(params)
+  names(prior_df)[2] <- toupper(params[1]) # e.g. ka and KA, no column for the second parameter
+  prior_file <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(prior_df, prior_file, row.names = FALSE)
+  called <- FALSE
+  testthat::with_mocked_bindings(
+    fit = function(...) called <<- TRUE,
+    PM_parse = function(path) invisible(NULL),
+    PM_load = function(path, file, ...) structure(list(path = path), class = c("PM_result", "R6")),
+    expect_error(
+      model$fit(data = NPex$data, path = withr::local_tempdir(), run = 1, cycles = 0, prior = prior_file, overwrite = TRUE, report = "none", quiet = TRUE),
+      "duplicated parameter columns"
+    )
+  )
+  expect_false(called)
+})

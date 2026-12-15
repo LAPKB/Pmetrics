@@ -372,6 +372,13 @@ test_that("summary.PM_sim keeps its positional arguments", {
   expect_equal(positional, summary(s, statistics = "mean"))
 })
 
+test_that("summary.PM_sim resolves outeq labels", {
+  m <- r_model_1cmt()
+  s <- PM_sim$new(poppar = data.frame(ke = c(0.1, 0.2), v = c(10, 12)), model = m, data = num_data(), quiet = TRUE, predInt = 0)
+  expect_equal(summary(s, outeq = "1.0"), summary(s, outeq = 1))
+  expect_error(summary(s, outeq = c(1, "typo")), "not present")
+})
+
 test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {
   # The progress bar is written by Rust straight to the process stdout, so the
   # fit runs in a child R process and everything it prints is inspected.

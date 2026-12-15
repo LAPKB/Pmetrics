@@ -499,21 +499,21 @@ PM_opt <- R6::R6Class(
               auc <- make_AUC(obs, out ~ time | nsim, outeq = outeq)
               sqdiff <- matrix(sapply(1:nsubs, function(x) (auc$tau[x] - auc$tau)^2), nrow = nsubs)
               cbar <- private$cbar_make1(sqdiff)
-              Cbar0[, , 2] <- weight$auc * cbar / mean(cbar)
+              Cbar0[, , 2] <- weight$auc * if (mean(cbar) > 0) cbar / mean(cbar) else cbar # all equal: nothing to penalize
             }
 
             if ("max" %in% wtnames) {
               maxi <- unlist(tapply(obs$out, obs$nsim, max))
               sqdiff <- matrix(sapply(1:nsubs, function(x) (maxi[x] - maxi)^2), nrow = nsubs)
               cbar <- private$cbar_make1(sqdiff)
-              Cbar0[, , 3] <- weight$max * cbar / mean(cbar)
+              Cbar0[, , 3] <- weight$max * if (mean(cbar) > 0) cbar / mean(cbar) else cbar # all equal: nothing to penalize
             }
 
             if ("min" %in% wtnames) {
               mini <- unlist(tapply(obs$out, obs$nsim, min))
               sqdiff <- matrix(sapply(1:nsubs, function(x) (mini[x] - mini)^2), nrow = nsubs)
               cbar <- private$cbar_make1(sqdiff)
-              Cbar0[, , 4] <- weight$min * cbar / mean(cbar)
+              Cbar0[, , 4] <- weight$min * if (mean(cbar) > 0) cbar / mean(cbar) else cbar # all equal: nothing to penalize
             }
             notWt <- which(!wtnames %in% c("auc", "min", "max", "none"))
             if (length(notWt) > 0) {

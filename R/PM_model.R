@@ -1337,7 +1337,10 @@ PM_model <- R6::R6Class(
           ))
         }
 
-        if (anyDuplicated(prior_parameters) > 0) {
+        # Parameter names of an R model are not case-sensitive, so `ke` and
+        # `KE` are the same column there; a DSL model may declare both.
+        dup_names <- if (isTRUE(self$model_list$from_dsl)) prior_parameters else tolower(prior_parameters)
+        if (anyDuplicated(dup_names) > 0) {
           return(list(
             ok = FALSE,
             error = "{.arg prior} has duplicated parameter columns."

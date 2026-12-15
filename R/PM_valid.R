@@ -477,6 +477,12 @@ PM_valid <- R6::R6Class(
         } else {
           k.max <- min(nrow(unique(x)), 15)
         }
+        if (k.max < 2) {
+          # one distinct point: there is nothing to cluster
+          graphics::plot.new()
+          text(0.5, 0.5, "Fewer than two distinct values, so there is no elbow to show.")
+          return(invisible(NULL))
+        }
 
         wss <- sapply(
           2:k.max,

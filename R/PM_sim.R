@@ -2608,11 +2608,8 @@ summary.PM_sim <- function(
     if (!"outeq" %in% names(dat)) {
       cli::cli_abort(c("x" = "{.arg outeq} applies only to {.code field = \"obs\"}."))
     }
-    keep <- as.character(dat$outeq) %in% as.character(outeq)
-    if (!any(keep)) {
-      cli::cli_abort(c("x" = "No simulated observations for {.arg outeq} {.val {outeq}}."))
-    }
-    dat <- dat[keep, , drop = FALSE]
+    outeq <- pm_resolve_labels(outeq, unique(pm_label_col(dat$outeq)))
+    dat <- dat[pm_label_col(dat$outeq) %in% outeq, , drop = FALSE]
   }
   
   # loop through all the statistics; only numeric columns are summarized, so the
