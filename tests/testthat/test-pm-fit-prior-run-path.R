@@ -35,5 +35,6 @@ test_that("PM_model$fit with numeric prior passes absolute paths when path is re
   )
 
   expect_true(data_found)
-  expect_equal(captured_output, file.path(normalizePath("2"), "outputs"))
+  # compare normalized paths, so separators match on Windows
+  expect_equal(normalizePath(captured_output), normalizePath(file.path("2", "outputs")))
 })

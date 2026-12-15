@@ -415,7 +415,9 @@ test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs",
   ), script)
   # R CMD check sets R_TESTS to a startup file the child cannot find, and puts
   # a wrapper Rscript first on the PATH, so call R's own Rscript without it.
-  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE, env = "R_TESTS="))
+  # system2(env =) does not set variables on Windows, so unset it here.
+  withr::local_envvar(R_TESTS = NA)
+  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE))
   expect_true(any(grepl("FIT-DONE TRUE", child)), info = paste(child, collapse = "\n"))
   expect_false(any(grepl("Progress:|Initializing model fit|\\[INFO\\]|\\[WARN\\]", child)))
 })

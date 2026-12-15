@@ -244,7 +244,9 @@ test_that("backend errors do not print a Rust panic banner", {
   ), script)
   # R CMD check sets R_TESTS to a startup file the child cannot find, and puts
   # a wrapper Rscript first on the PATH, so call R's own Rscript without it.
-  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE, env = c("RUST_BACKTRACE=", "R_TESTS=")))
+  # system2(env =) does not set variables on Windows, so unset them here.
+  withr::local_envvar(R_TESTS = NA, RUST_BACKTRACE = NA)
+  child <- suppressWarnings(system2(rscript, shQuote(script), stdout = TRUE, stderr = TRUE))
   expect_true(any(grepl("CHILD-DONE", child)), info = paste(child, collapse = "\n"))
   expect_false(any(grepl("panicked at", child)))
 })
