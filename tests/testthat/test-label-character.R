@@ -25,15 +25,13 @@ testthat::test_that("an error model for output 1.5 is not bound to output 1", {
   err_label <- getFromNamespace("pm_err_label", "Pmetrics")
   testthat::expect_identical(err_label(additive(1, c(0.1, 0, 0, 0), outeq = 1.5), 1), "1.5")
 
-  msgs <- testthat::capture_messages(model <- PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0.01, 1), v = ab(1, 100)),
     eqn = function() dx[1] <- rateiv[1] - ke * x[1],
     out = function() y[1] <- x[1] / v,
     err = list(additive(1, c(0.1, 0, 0, 0), outeq = 1.5)),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("1.5", msgs, fixed = TRUE)))
-  testthat::expect_null(model$dsl)
+  ), "1.5", fixed = TRUE)
 })
 
 testthat::test_that("copy() quotes labels R would read back as a different number", {

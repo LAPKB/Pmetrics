@@ -97,7 +97,7 @@ test_that("absorption templates accept an infusion into the central compartment"
     out = function() y[1] <- x[2] / v,
     err = err1(), quiet = TRUE
   )
-  expect_match(m$dsl, "infusion(input_1) -> x2", fixed = TRUE)
+  expect_match(m$dsl, "infusion(1) -> x2", fixed = TRUE)
   d <- PM_data$new(data.frame(
     id = 1, time = c(0, 0, 2), evid = c(1, 1, 0), dose = c(100, 50, NA),
     dur = c(0, 1, NA), input = c(1, 1, NA), out = c(NA, NA, -1), outeq = c(NA, NA, 1)
@@ -258,7 +258,7 @@ test_that("lag on an input with no bolus term is rejected in R", {
       out = function() y[1] <- x[1] / v,
       err = err1(), quiet = TRUE
     ),
-    "lag block references input 1, which has no bolus term"
+    "lag block references input \"1\", which is an infusion input"
   )
   expect_error(
     PM_model$new(
@@ -268,7 +268,7 @@ test_that("lag on an input with no bolus term is rejected in R", {
       out = function() y[1] <- x[1] / v,
       err = err1(), quiet = TRUE
     ),
-    "lag block references input 2"
+    "lag block references input \"2\", which has no bolus term"
   )
 })
 
@@ -313,6 +313,6 @@ test_that("a structure name declared next to the library name it aliases is reje
       },
       err = err1(), quiet = TRUE
     ),
-    "declares both"
+    "two_comp_iv template defines"
   )
 })

@@ -138,10 +138,10 @@ testthat::test_that("x[] and y[1, 2] are rejected with a clear message", {
 testthat::test_that("labels that are words of the model language are rejected in R", {
   for (lab in c("if", "exp", "t", "time", "true", "states")) {
     eqn <- eval(parse(text = sprintf("function() dx[1] <- -ke * x[1] + b[`%s`]", lab)))
-    msgs <- testthat::capture_messages(edge_model(eqn = eqn, compile = FALSE))
-    testthat::expect_true(
-      any(grepl(sprintf("Input label \"%s\" is a reserved word", lab), msgs, fixed = TRUE)),
-      info = lab
+    testthat::expect_error(
+      edge_model(eqn = eqn, compile = FALSE),
+      sprintf("Input label \"%s\" is a reserved word", lab),
+      fixed = TRUE, info = lab
     )
   }
   # Compartment names are compared exactly: `T` is not the reserved `t`.
@@ -154,27 +154,25 @@ testthat::test_that("labels that are words of the model language are rejected in
 })
 
 testthat::test_that("label collisions name what the label collides with", {
-  msgs <- testthat::capture_messages(edge_model(
+  testthat::expect_error(edge_model(
     eqn = function() dx[cp] <- b[1] - ke * x[cp],
     out = function() y[cp] <- x[cp] / v,
     err = list(additive(1, c(0.1, 0, 0, 0), outeq = "cp")),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("Output label \"cp\" is also the name of compartment x[cp]", msgs, fixed = TRUE)))
+  ), "Output label \"cp\" is also the name of compartment x[cp]", fixed = TRUE)
 
-  msgs <- testthat::capture_messages(edge_model(
+  testthat::expect_error(edge_model(
     eqn = function() {
       dx[x2] <- b[1] - ke * x[x2]
       dx[2] <- -x[2]
     },
     out = function() y[1] <- x[x2] / v,
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("Compartment x[x2] has the name compartment x[2] gets", msgs, fixed = TRUE)))
+  ), "Compartment x[x2] has the name compartment x[2] gets", fixed = TRUE)
 })
 
 testthat::test_that("names an analytical template defines cannot be reused", {
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0, 1), k12 = ab(0, 1), k21 = ab(0, 1), v = ab(1, 10)),
     eqn = function() {
       two_comp_iv
@@ -182,10 +180,9 @@ testthat::test_that("names an analytical template defines cannot be reused", {
     out = function() y[kcp] <- x[1] / v,
     err = list(additive(0, c(1, 0, 0, 0), outeq = "kcp")),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("Output label \"kcp\" is also a name the two_comp_iv template defines", msgs, fixed = TRUE)))
+  ), "Output label \"kcp\" is also a name the two_comp_iv template defines", fixed = TRUE)
 
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0, 5), k12 = ab(0, 5), k21 = ab(0, 5), v = ab(1, 100), kcp = ab(0, 1)),
     eqn = function() {
       two_comp_iv
@@ -193,8 +190,7 @@ testthat::test_that("names an analytical template defines cannot be reused", {
     out = function() y[1] <- x[1] / v * kcp,
     err = list(additive(0, c(1, 0, 0, 0))),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("\"kcp\" is a name the two_comp_iv template defines", msgs, fixed = TRUE)))
+  ), "\"kcp\" is a name the two_comp_iv template defines", fixed = TRUE)
 })
 
 testthat::test_that("lag must name a bolus input", {
@@ -285,7 +281,8 @@ testthat::test_that("sim checks data INPUT and OUTEQ labels and route kinds", {
     out = function() y[1] <- x[1] / v,
     err = edge_err(), quiet = TRUE
   )
-  testthat::expect_error(edge_sim(iv, c(0.1, 10)), "one_comp_iv template takes infusions only")
+  # IV templates take an IV bolus into the central compartment too.
+  testthat::expect_equal(edge_sim(iv, c(0.1, 10)), 100 * exp(-0.1) / 10, tolerance = 1e-6)
 })
 
 testthat::test_that("fit checks data OUTEQ labels before running", {
@@ -432,7 +429,7 @@ testthat::test_that("from_dsl accepts an err list where only some elements are n
 })
 
 testthat::test_that("an output label equal to an analytical template state is caught in R", {
-  msgs <- testthat::capture_messages(PM_model$new(
+  testthat::expect_error(PM_model$new(
     pri = list(ke = ab(0, 1), k12 = ab(0, 1), k21 = ab(0, 1), v = ab(1, 10)),
     eqn = function() {
       two_comp_iv
@@ -440,8 +437,7 @@ testthat::test_that("an output label equal to an analytical template state is ca
     out = function() y[x2] <- x[1] / v,
     err = list(proportional(2, c(0.1, 0.1, 0, 0), outeq = "x2")),
     compile = FALSE
-  ))
-  testthat::expect_true(any(grepl("Output label \"x2\" is also the name of compartment x[2]", msgs, fixed = TRUE)))
+  ), "Output label \"x2\" is also the name of compartment x[2]", fixed = TRUE)
 })
 
 testthat::test_that("numbered outputs keep numeric order as the default", {
