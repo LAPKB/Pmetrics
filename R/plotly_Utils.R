@@ -644,9 +644,11 @@ add_smooth <- function(
       plotly::plotly_data(p)
     }
 
-    if (inherits(p_data, "PM_op_data")) { # this came from a PM_op object
+    # Bias and imprecision describe one output; with several outputs plotted
+    # together they would describe only the first, so they are left out.
+    if (inherits(p_data, "PM_op_data") && length(unique(stats::na.omit(p_data$outeq))) == 1) {
       sumStat <- summary.PM_op(p_data,
-        outeq = p_data$outeq[1],
+        outeq = unique(stats::na.omit(p_data$outeq)),
         pred.type = p_data$pred.type[1],
         icen = p_data$icen[1],
         print = FALSE

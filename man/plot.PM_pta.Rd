@@ -11,7 +11,7 @@
   exclude,
   type = "pta",
   mult = 1,
-  outeq = 1,
+  outeq = NULL,
   line = TRUE,
   marker = TRUE,
   ci = 0.9,
@@ -48,7 +48,8 @@ y-axis, and target on the x-axis.}
 
 \item{mult}{Multiplication factor for y axis, e.g. to convert mg/L to ng/mL}
 
-\item{outeq}{Which output equation to plot. Default is 1.}
+\item{outeq}{Not used. The output is chosen when the PTA is made with
+\link{PM_pta}'s \code{outeq} argument.}
 
 \item{line}{Controls characteristics of lines.
 This argument maps to the plotly line object.

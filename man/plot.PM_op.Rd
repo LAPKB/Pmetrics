@@ -11,7 +11,7 @@
   resid = FALSE,
   icen = "median",
   pred.type = "post",
-  outeq = 1,
+  outeq = NULL,
   occasion,
   include,
   exclude,
@@ -94,7 +94,9 @@ zero prediction error.}
 
 \item{pred.type}{Either 'post' for a posterior object or 'pop' for a population object.  Default is 'post'.}
 
-\item{outeq}{Which output equation to plot. Default is 1.}
+\item{outeq}{Which output to plot, given as an output label (as in the model outputs and the data \code{outeq} column). Labels are matched by exact name, never by position; numbers are matched as labels, e.g. \code{1} matches \code{"1"}.
+Outputs are identified by label (e.g. \code{1} or
+\code{"cp"}), matched exactly by name. Default (\code{NULL}) is the first output label.}
 
 \item{occasion}{Which observation occasion to use. Occasions are numbered within each subject and increment at dose reset events (\code{EVID = 4}).
 Default is missing, which results in all occasions included.}

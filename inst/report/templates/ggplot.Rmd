@@ -30,10 +30,11 @@ if (is.null(res$final$data) & is.null(res$op$data) & is.null(res$cycle$data)) {
   knitr::knit_exit()
 }
 
-nsub <- nobs <- numeqt <- icyctot <- NULL # declare for CRAN check
+nsub <- nobs <- outeqs <- icyctot <- NULL # declare for CRAN check
 nsub <- res$final$nsub
 nobs <- if (is.null(res$op$data)) 0 else nrow(dplyr::distinct(res$op$data, id, time, outeq, occasion))
-numeqt <- if (is.null(res$op$data)) 1 else max(res$op$data$outeq, na.rm = TRUE)
+# output labels in display order; outputs are identified by label, not number
+outeqs <- if (is.null(res$op$data)) character(0) else Pmetrics:::pm_sort_labels(res$op$data$outeq)
 icyctot <- if (is.data.frame(res$cycle$objective) && nrow(res$cycle$objective) > 0) {
   max(res$cycle$objective$cycle)
 } else {
@@ -74,7 +75,7 @@ metrics <- function(icen, outeq) {
 ```
 
 ```{r, results = "asis"}
-for (i in 1:numeqt) {
+for (i in outeqs) {
   cat("### Outeq ", i, "{.tabset .tabset-pills}\n")
   cat("\n")
   cat("#### Median\n")
@@ -113,7 +114,7 @@ op_plot <- function(icen, pred.type, outeq) {
 ```
 
 ```{r, results = "asis"}
-for (i in 1:numeqt) {
+for (i in outeqs) {
   p1 <- op_plot("median", "pop", i)
   p2 <- op_plot("median", "post", i)
   p3 <- op_plot("mean", "pop", i)
@@ -152,7 +153,7 @@ resid_plot <- function(x, y, icen, outeq) {
 ```
 
 ```{r, results = "asis"}
-for (i in 1:numeqt) {
+for (i in outeqs) {
   p1 <- resid_plot(time, d, "median", i)
   p2 <- resid_plot(time, wd, "median", i)
   p3 <- resid_plot(time, d, "mean", i)
@@ -177,7 +178,7 @@ Residuals should be randomly distributed around zero, with no apparent trend.
 For how to interpret these plots, please review our [website](https://lapkb.github.io/Pmetrics). Weighted prediction errors are weighted by the observation standard deviation, i.e. the error polynomial.
 
 ```{r, results = "asis"}
-for (i in 1:numeqt) {
+for (i in outeqs) {
   p1 <- resid_plot(obs, d, "median", i)
   p2 <- resid_plot(obs, wd, "median", i)
   p3 <- resid_plot(obs, d, "mean", i)
@@ -331,7 +332,7 @@ plot_aic_bic <- cycle_info |>
 
 plot_gamlam <- res$cycle$gamlam |>
   filter(cycle %in% cycle_info$cycle) |>
-  mutate(outeq = factor(outeq)) |>
+  mutate(outeq = factor(outeq, levels = Pmetrics:::pm_sort_labels(outeq))) |>
   ggplot(aes(x = cycle, y = value, col = outeq)) +
   geom_line() +
   labs(

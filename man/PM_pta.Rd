@@ -103,7 +103,7 @@ Michael Neely and Jan Strojil
   target,
   target_type,
   success,
-  outeq = 1,
+  outeq = NULL,
   free_fraction = 1,
   start = 0,
   end = Inf,
@@ -161,7 +161,9 @@ e.g., 122 after a dose given at 120. As for the other target types, make the num
 to make the success less than the target ratio, eg -122.}
       \item{\code{success}}{A vector specifying the success statistics, e.g. 0.4 for proportion time (end-start) above target, and/or 100 for max:target.
 For example \code{success = 0.4} or \code{success = c(0.4, 100)}. The length must be the same as for \code{target} and \code{target_type}.}
-      \item{\code{outeq}}{An integer specifying the number of the simulated output equation to use. Default is 1.}
+      \item{\code{outeq}}{The label of the simulated output to use, matched by name
+against the output labels in \code{simdata} (e.g. \code{1} or \code{"cp"}; numbers are
+matched as labels). Default is \code{NULL}, which uses the first output label.}
       \item{\code{free_fraction}}{Proportion of free, active drug, expressed as a numeric value >=0 and <=1.  Default is 1, i.e.,
 100\% free drug or 0\% protein binding.}
       \item{\code{start}}{Specify the time to begin PTA calculations. Default is a vector with the first observation time for subjects

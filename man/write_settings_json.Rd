@@ -28,7 +28,7 @@ ranges, in parameter order.}
 \code{initial}, \code{coeff}, \code{fixed}, and \code{outeq}.}
 
 \item{outputs}{Character vector of the model's output labels, in declaration
-order. Used to resolve each error model's output label to its output slot.}
+order. Each error model must name one of these labels.}
 
 \item{algorithm}{The fitting algorithm (e.g. "NPAG").}
 

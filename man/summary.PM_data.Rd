@@ -27,17 +27,20 @@ quoted, and usual choices will be \link{mean}, \link{median}, \link{max}, or \li
 A list of class \emph{summary.PM_data} with the following items:
 \itemize{
 \item \strong{nsub} Number of subjects
-\item \strong{ndrug} Number of drug inputs
-\item \strong{numeqt} Number of outputs
-\item \strong{nobsXouteq} Number of observations by outeq
-\item \strong{missObsXouteq} Number of missing observations by outeq
-\item \strong{loqObsXouteq} Number of observations coded as below the limit of quantification by outeq
+\item \strong{ndrug} Number of distinct drug input labels
+\item \strong{numeqt} Number of distinct output labels
+\item \strong{input_labels} The input labels, in display order
+\item \strong{outeq_labels} The output labels, in display order
+\item \strong{nobsXouteq} Number of observations by output label
+\item \strong{missObsXouteq} Number of missing observations by output label
+\item \strong{bloqObsXouteq} Number of observations censored as below the lower limit of quantification by output label
+\item \strong{aloqObsXouteq} Number of observations censored as above the upper limit of quantification by output label
 \item \strong{ncov} Number of covariates
 \item \strong{covnames} Covariate names
-\item \strong{ndoseXid} Number of doses per input per subject
-\item \strong{nobsXid} Number of observations per outeq per subject
-\item \strong{doseXid} Doses per input per subject
-\item \strong{obsXid} Observations per outeq per subject
+\item \strong{ndoseXid} Number of doses per input per subject (columns named by input label)
+\item \strong{nobsXid} Number of observations per output per subject (columns named by output label)
+\item \strong{doseXid} Doses per input per subject (columns named by input label)
+\item \strong{obsXid} Observations per output per subject (columns named by output label)
 \item \strong{formula} Results of including \link{formula}
 }
 }

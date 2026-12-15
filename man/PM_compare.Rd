@@ -4,7 +4,7 @@
 \alias{PM_compare}
 \title{Compare runs}
 \usage{
-PM_compare(..., icen = "median", outeq = 1, plot = FALSE)
+PM_compare(..., icen = "median", outeq = NULL, plot = FALSE)
 }
 \arguments{
 \item{...}{\link{PM_result} objects to compare.  See details.}
@@ -12,7 +12,9 @@ PM_compare(..., icen = "median", outeq = 1, plot = FALSE)
 \item{icen}{Can be either "median" for the predictions based on medians of
 \code{pred.type} parameter value distributions, or "mean".  Default is "median".}
 
-\item{outeq}{Number of the output equation to compare; default is 1.}
+\item{outeq}{Label of the output equation to compare (e.g. \code{1} or \code{"cp"}),
+matched exactly by name. Default (\code{NULL}) is the first output label present
+in all compared results.}
 
 \item{plot}{Boolean indicating whether to generate and open the comparison report; default is FALSE}
 }

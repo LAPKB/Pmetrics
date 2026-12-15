@@ -22,3 +22,5 @@
 ^temp$
 ^codecov\.yml$
 ^vignettes/\.quarto$
+^tests/testthat/testthat-problems\.rds$
+^tests/testthat/Rplots\.pdf$

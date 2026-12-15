@@ -220,3 +220,51 @@ test_that("PM_sim handles data.frame poppar and ignores nsim", {
   expect_equal(nrow(sim_points$data$parValues), nrow(pop_points_df))
   expect_equal(max(sim_points$data$parValues$nsim), nrow(pop_points_df))
 })
+
+test_that("PM_sim rejects OUTEQ labels that are not model outputs", {
+  data <- NPex$data$clone()
+  bad <- data$standard_data
+  bad$outeq[bad$evid == 0] <- "CP"
+  data <- PM_data$new(bad, quiet = TRUE)
+  expect_error(
+    suppressMessages(PM_sim$new(poppar = NPex, data = data, nsim = 2, include = 1)),
+    "not an output of the model"
+  )
+})
+
+test_that("Loaded simulations get character outeq and input", {
+  old <- simEx$clone(deep = TRUE)
+  old$data$obs$outeq <- as.numeric(old$data$obs$outeq)
+  if ("input" %in% names(old$data$amt)) {
+    old$data$amt$input <- as.numeric(old$data$amt$input)
+  }
+  loaded <- PM_sim$new(old)
+  expect_type(loaded$data$obs$outeq, "character")
+  if ("input" %in% names(loaded$data$amt)) {
+    expect_type(loaded$data$amt$input, "character")
+  }
+  expect_s3_class(loaded$data, "PM_sim_data")
+})
+
+test_that("Loaded simulations map stored output positions to named outputs", {
+  dsl <- "
+name = named
+kind = ode
+params = k, v
+states = central
+outputs = cp
+dx(central) = infusion(1) - k * central
+out(cp) = central / v ~ continuous()
+"
+  model <- PM_model$from_dsl(
+    dsl,
+    pri = list(k = ab(0.01, 2), v = ab(1, 100)),
+    err = list(cp = proportional(1, c(0.1, 0, 0, 0))),
+    quiet = TRUE
+  )
+  old <- simEx$clone(deep = TRUE)
+  old$data$model <- model
+  old$data$obs$outeq <- rep(1, nrow(old$data$obs))
+  loaded <- PM_sim$new(old)
+  expect_identical(unique(loaded$data$obs$outeq), "cp")
+})

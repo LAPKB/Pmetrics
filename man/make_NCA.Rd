@@ -9,9 +9,9 @@ make_NCA(
   postPred = FALSE,
   include,
   exclude,
-  input = 1,
+  input = NULL,
   icen = "median",
-  outeq = 1,
+  outeq = NULL,
   occasion = 1,
   start = 0,
   end = Inf,
@@ -33,12 +33,16 @@ used to supply the raw data file.}
 \item{exclude}{A vector of subject IDs to exclude in the NCA, e.g. \code{c(4,6:14,16:20)}.
 When \code{postPred} is \code{TRUE}, any subject(s) excluded from the IT2B/NPAG run will be excluded as well.}
 
-\item{input}{The number of the input (e.g. drug) to analyze; default 1.}
+\item{input}{The label of the input (dose route) to analyze, matched by name
+against the \code{input} column of the data (e.g. \code{1} or \code{"iv"}; numbers are
+matched as labels). Default is \code{NULL}, which uses the first input label.}
 
 \item{icen}{If \code{postPred} is \code{TRUE}, use predictions based on median or mean of each
 subject's Bayesian posterior parameter distribution.  Default is "median", but could be "mean".}
 
-\item{outeq}{The number of the output equation to analyze; default 1}
+\item{outeq}{The label of the output to analyze, matched by name against the
+\code{outeq} column of the data (e.g. \code{1} or \code{"cp"}; numbers are matched as
+labels). Default is \code{NULL}, which uses the first output label.}
 
 \item{occasion}{The number of the observation occasion within subjects,
 with each occasion delimited by \code{EVID = 4} in the data file; default 1.}
