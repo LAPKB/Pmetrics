@@ -1533,10 +1533,6 @@ PM_model <- R6::R6Class(
       }
 
 
-      # The backend extends the idelta prediction grid to the last dose plus
-      # `tad`. Predictions are documented to run to the last dose or
-      # observation, so stretch `tad` to cover the last observation.
-      backend_tad <- max(as.numeric(tad), pm_tad_to_last_obs(data_filtered), na.rm = TRUE)
 
       if (intern) {
         ### CALL RUST
@@ -1554,7 +1550,7 @@ PM_model <- R6::R6Class(
                 pm_err_flatten(self$model_list$err[[i]], i)
               }),
               idelta = as.numeric(idelta),
-              tad = as.numeric(backend_tad),
+              tad = as.numeric(tad),
               max_cycles = as.numeric(cycles), # will be hardcoded in Rust to 0 for POSTPROB
               prior = prior, # needs warning if missing and algorithm = POSTPROB
               points = as.numeric(points), # only relevant for sobol prior

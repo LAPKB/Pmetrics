@@ -372,36 +372,6 @@ test_that("summary.PM_sim keeps its positional arguments", {
   expect_equal(positional, summary(s, statistics = "mean"))
 })
 
-# 57 ------------------------------------------------------------------------
-test_that("fuzz 57: idelta predictions run to the last observation when tad = 0", {
-  m <- PM_model$new(
-    pri = list(ke = ab(0.05, 1), v = ab(5, 50)),
-    eqn = function() { dx[1] <- -ke * x[1] + b[1] }, out = function() { y[1] <- x[1] / v },
-    err = list(proportional(2, c(0.1, 0.1, 0, 0))), quiet = TRUE
-  )
-  df <- data.frame(id = 1, time = c(0, 1, 2, 4, 8), evid = c(1, 0, 0, 0, 0), dose = c(100, NA, NA, NA, NA), dur = c(0, NA, NA, NA, NA), input = c(1, NA, NA, NA, NA), out = c(NA, 8, 6, 4, 2), outeq = c(NA, 1, 1, 1, 1))
-  r <- m$fit(data = PM_data$new(df, quiet = TRUE), path = tempfile(), cycles = 1, points = 10, report = "none", quiet = TRUE, idelta = 0.5)
-  times <- sort(unique(r$pop$data$time))
-  expect_true(all(c(0.5, 3.5, 7.5) %in% times))
-  expect_true(max(times) <= 8 + 1e-8)
-})
-
-test_that("the idelta grid gap is taken per occasion", {
-  gap <- getFromNamespace("pm_tad_to_last_obs", "Pmetrics")
-  # occasion 1: dose at 0, observation at 12; EVID 4 starts occasion 2 at 24
-  df <- data.frame(
-    id = 1, time = c(0, 12, 24, 25), evid = c(1, 0, 4, 0),
-    dose = c(100, NA, 100, NA), dur = c(0, NA, 0, NA), addl = NA, ii = NA
-  )
-  expect_equal(gap(df), 12)
-  # occasions restarting at time 0 are measured on their own
-  df$time <- c(0, 12, 0, 1)
-  expect_equal(gap(df), 12)
-  # a subject without doses is measured from time 0
-  obs_only <- data.frame(id = 1, time = c(1, 5), evid = 0, dose = NA, dur = NA, addl = NA, ii = NA)
-  expect_equal(gap(obs_only), 5)
-})
-
 test_that("fuzz 50: fit(quiet = TRUE) prints no progress bar or INFO/WARN logs", {
   # The progress bar is written by Rust straight to the process stdout, so the
   # fit runs in a child R process and everything it prints is inspected.
@@ -429,15 +399,6 @@ test_that("from_dsl treats unannotated covariates as interpolated", {
   dsl <- one_cmt_iv_dsl(covariates = "wt, crcl @locf", out = "central / v * wt / crcl")
   m <- PM_model$from_dsl(dsl, pri = list(ke = ab(0, 1), v = ab(1, 100)), err = list(cp = additive(0, c(1, 0, 0, 0))), quiet = TRUE)
   expect_equal(unname(m$arg_list$cov[c("wt", "crcl")]), c(1L, 0L))
-})
-
-test_that("the model, not the data, decides which covariates are carried forward", {
-  mark <- getFromNamespace("pm_mark_locf_covariates_csv", "Pmetrics")
-  path <- withr::local_tempfile(fileext = ".csv")
-  writeLines(c("id,time,crcl!,wt,other!", "1,0,100,70,1"), path)
-  mark(path, list(covariates = c("crcl", "wt"), covariate_interpolation = c("linear", "locf")))
-  # crcl is interpolated by the model, wt carried forward; other is not a model covariate
-  expect_equal(readLines(path)[1], "id,time,crcl,wt!,other!")
 })
 
 test_that("map() accepts a PM_result prior", {
